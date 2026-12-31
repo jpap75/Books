@@ -108,7 +108,7 @@ open.onupgradeneeded=()=>open.result.createObjectStore('books',{keyPath:'id'});
 open.onsuccess=()=>{db=open.result;load()};
 open.onerror=()=>alert('Ο browser δεν επιτρέπει αποθήκευση. Βγες από την ανώνυμη περιήγηση.');
 const store=()=>db.transaction('books','readwrite').objectStore('books');
-function load(){store().getAll().onsuccess=e=>{books=e.target.result.map(conv);render()}}
+function load(){store().getAll().onsuccess=e=>{books=e.target.result.map(conv);render();consumeHashImport()}}
 
 function setImg(src){
   img=src||'';
@@ -116,6 +116,7 @@ function setImg(src){
   prev.hidden=!img;
   clrimg.hidden=!img;
 }
+prev.onerror=()=>{if(img&&!img.startsWith('data:'))setImg('')};
 clrimg.onclick=()=>{setImg('');photo.value=''};
 
 async function fetchCoverAsDataUrl(url){
@@ -132,7 +133,7 @@ async function fetchCoverAsDataUrl(url){
     c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
     return c.toDataURL('image/jpeg',.75);
   }catch{
-    return url;
+    return '';
   }
 }
 
@@ -324,7 +325,6 @@ findt.onclick=async()=>{
   }catch{}
   if(!results.length)try{
     const j=await (await fetch('https://openlibrary.org/search.json?limit=8&fields=title,author_name,publisher,first_publish_year,cover_i&title='+encodeURIComponent(t))).json();
-    // Η έρευνα εδώ δίνει στοιχεία έργου, όχι συγκεκριμένης έκδοσης: χωρίς εκδότη και έτος
     results=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
   }catch{}
   if(seq!==searchSeq)return;
@@ -444,4 +444,40 @@ imp.onchange=async()=>{
   }catch{alert('Αυτό το αρχείο δεν είναι αντίγραφο της βιβλιοθήκης.')}
   imp.value='';
 };
+
+let hashHandled='';
+function applyBiblionetData(d){
+  if(!d||(!d.title&&!d.isbn))return;
+  edit(null,d.isbn||'');
+  if(d.title)F.title.value=d.title;
+  if(d.author){F.author.value=d.author;raw.author=d.author}
+  if(d.pub){F.pub.value=d.pub;raw.pub=d.pub}
+  if(d.year)F.year.value=String(d.year).match(/\d{4}/)?.[0]||'';
+  if(d.series)F.series.value=d.series;
+  if(d.vol)F.vol.value=String(d.vol).replace(/\D/g,'');
+  tidy();
+  if(d.cover&&!img){
+    fetchCoverAsDataUrl(d.cover).then(src=>{if(src&&!img)setImg(src)});
+  }
+  msg.textContent='Εισήχθη από Biblionet. Έλεγξε τα στοιχεία.';
+}
+function consumeHashImport(){
+  if(!db)return;
+  const h=location.hash||'';
+  if(!h.startsWith('#bn=')||h===hashHandled)return;
+  hashHandled=h;
+  try{
+    const b64=decodeURIComponent(h.slice(4)).replace(/-/g,'+').replace(/_/g,'/');
+    const bin=atob(b64);
+    const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));
+    const data=JSON.parse(new TextDecoder().decode(bytes));
+    history.replaceState(null,'',location.pathname+location.search);
+    applyBiblionetData(data);
+  }catch{
+    history.replaceState(null,'',location.pathname+location.search);
+  }finally{
+    hashHandled='';
+  }
+}
+window.addEventListener('hashchange',consumeHashImport);
 </script></body></html>
