@@ -14,7 +14,7 @@ button,.file{cursor:pointer}.main{background:var(--ac);color:var(--bg)}
 .book{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .book img,.noimg{width:48px;height:70px;object-fit:cover;background:var(--line);flex:none}
 label{display:block;margin:8px 0}label input,label select{display:block;width:100%}
-label[hidden],button[hidden]{display:none!important}
+dialog [hidden],#dlg [hidden],label[hidden],button[hidden]{display:none!important}
 dialog{width:min(94vw,500px);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 video{width:100%}#prev{max-height:140px}
 .prev-wrap{display:flex;align-items:flex-end;gap:8px;margin:8px 0}
@@ -46,14 +46,14 @@ video{width:100%}#prev{max-height:140px}
 <label>Έτος κυκλοφορίας<input name="year" inputmode="numeric"></label>
 <label>Ποια έκδοση είναι<input name="ed"></label>
 <button type="button" id="toggleSeries">+ Σειρά / Τόμος</button>
-<label id="lblSeries" hidden>Σειρά<input name="series"></label>
+<label id="lblSeries" hidden>Σειρά<input name="series" list="srl"></label>
 <label id="lblVol" hidden>Τόμος<input name="vol" type="number" min="1"></label>
 <label>Κατηγορία / Θέμα<input name="genre" list="gnl" placeholder="π.χ. [889.3] Νεοελληνική Πεζογραφία - Μυθιστόρημα"></label>
 <label>Κατάσταση<select name="status"><option value="">—</option><option>Διαβασμένο</option><option>Θέλω να το διαβάσω</option></select></label>
 <label>Φωτογραφία<input type="file" id="photo" accept="image/*"></label>
 <div class="prev-wrap"><img id="prev" alt="" hidden><button type="button" id="clrimg" hidden>Καθαρισμός εξωφύλλου</button></div>
 <div class="bar"><button class="main">Αποθήκευση</button><button type="button" onclick="dlg.close()">Άκυρο</button><button type="button" id="del">Διαγραφή</button></div>
-</form><datalist id="aul"></datalist><datalist id="gnl"></datalist></dialog>
+</form><datalist id="aul"></datalist><datalist id="srl"></datalist><datalist id="gnl"></datalist></dialog>
 
 <script>
 const $=id=>document.getElementById(id), F=f.elements;
@@ -190,14 +190,16 @@ function edit(b,isbn=''){
   cur=b||null; f.reset();
   msg.textContent=tmsg.textContent=amsg.textContent=res.innerHTML=ares.innerHTML=grLinks.innerHTML='';
   keys.forEach(k=>F[k].value=b?.[k]??'');
-  const hasSeries=Boolean((b?.series||'').trim()||String(b?.vol||'').trim());
-  syncSeriesFields(hasSeries);
+  const seriesVal=(b?.series||'').trim();
+  const volVal=(b?.vol??'').toString().trim();
+  syncSeriesFields(Boolean(seriesVal||(volVal&&volVal!=='0')));
   raw={author:b?.author,pub:b?.pub};
   if(isbn){F.isbn.value=isbn;renderGrLinks(clean(isbn))}
   else if(b?.isbn)renderGrLinks(clean(b.isbn));
   setImg(b?.img||'');
   del.hidden=!b;
   aul.innerHTML=[...new Set(books.map(x=>x.author).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
+  srl.innerHTML=[...new Set(books.map(x=>x.series).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
   gnl.innerHTML=[...new Set(books.map(x=>x.genre).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
   dlg.showModal();
 }
