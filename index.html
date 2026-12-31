@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="el"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Η βιβλιοθήκη μου</title>
+<style>
+:root{--bg:#f3f6f4;--card:#fff;--ink:#17231f;--ac:#1f5c4a;--line:#c9d5cf}
+@media(prefers-color-scheme:dark){:root{--bg:#121a17;--card:#1b2521;--ink:#e8efeb;--ac:#7cc4a8;--line:#33443d;color-scheme:dark}}
+body{margin:0 auto;max-width:720px;padding:12px;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+h1{font:700 26px Georgia,serif;margin:4px 0 12px}
+button,input,select,.file{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px;box-sizing:border-box}
+button,.file{cursor:pointer}.main{background:var(--ac);color:var(--bg)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+#q{flex:1;min-width:150px}
+.book{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.book img,.noimg{width:48px;height:70px;object-fit:cover;background:var(--line);flex:none}
+label{display:block;margin:8px 0}label input,label select{display:block;width:100%}
+dialog{width:min(94vw,500px);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px}
+video{width:100%}#prev{max-height:140px}
+</style></head><body>
+<h1>Η βιβλιοθήκη μου</h1>
+<div class="bar">
+<button class="main" id="scan">Σκανάρισμα</button>
+<button id="add">Προσθήκη</button>
+<button id="stat">Στατιστικά</button>
+<button id="exp">Αντίγραφο</button>
+<label class="file" style="margin:0">Επαναφορά<input type="file" id="imp" accept=".json" hidden></label>
+</div>
+<div class="bar"><input id="q" placeholder="Αναζήτηση: τίτλος, συγγραφέας, ISBN">
+<select id="flt"><option value="">Όλα</option><option>Διαβασμένο</option><option>Θέλω να το διαβάσω</option></select></div>
+<div id="list"></div>
+
+<dialog id="cam"><video id="vid" playsinline muted></video><p>Στόχευσε το barcode.</p><button id="stopb">Κλείσιμο</button></dialog>
+<dialog id="stats"><div id="sbody"></div><button onclick="stats.close()">Κλείσιμο</button></dialog>
+<dialog id="dlg"><form id="f">
+<label>ISBN<input name="isbn" inputmode="numeric"></label>
+<button type="button" id="findb">Εύρεση από ISBN</button> <span id="msg"></span>
+<label>Τίτλος<input name="title" required></label>
+<label>Συγγραφέας (ελληνικά)<input name="gr" list="grl"></label>
+<label>Συγγραφέας (αγγλικά)<input name="en" list="enl"></label>
+<label>Εκδόσεις<input name="pub"></label>
+<label>Έτος κυκλοφορίας<input name="year" inputmode="numeric"></label>
+<label>Ποια έκδοση είναι<input name="ed"></label>
+<label>Σειρά<input name="series"></label>
+<label>Τόμος<input name="vol" type="number" min="1"></label>
+<label>Κατάσταση<select name="status"><option value="">—</option><option>Διαβασμένο</option><option>Θέλω να το διαβάσω</option></select></label>
+<label>Φωτογραφία<input type="file" id="photo" accept="image/*"></label>
+<img id="prev" alt="">
+<div class="bar"><button class="main">Αποθήκευση</button><button type="button" onclick="dlg.close()">Άκυρο</button><button type="button" id="del">Διαγραφή</button></div>
+</form><datalist id="grl"></datalist><datalist id="enl"></datalist></dialog>
+
+<script>
+const $=id=>document.getElementById(id), F=f.elements;
+const keys=['isbn','title','gr','en','pub','year','ed','series','vol','status'];
+let db, books=[], cur=null, img='', stream;
+const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const author=b=>[b.gr,b.en].filter(Boolean).join(' / ');
+
+const open=indexedDB.open('library',1);
+open.onupgradeneeded=()=>open.result.createObjectStore('books',{keyPath:'id'});
+open.onsuccess=()=>{db=open.result;load()};
+open.onerror=()=>alert('Ο browser δεν επιτρέπει αποθήκευση. Βγες από την ανώνυμη περιήγηση.');
+const store=()=>db.transaction('books','readwrite').objectStore('books');
+function load(){store().getAll().onsuccess=e=>{books=e.target.result;render()}}
+
+function render(){
+  const q=norm(q_.value), s=flt.value;
+  const shown=books.filter(b=>(!s||b.status===s)&&norm([b.title,b.gr,b.en,b.isbn,b.series,b.pub].join(' ')).includes(q))
+    .sort((a,b)=>a.title.localeCompare(b.title,'el'));
+  list.innerHTML=shown.map(b=>`<div class="book" data-id="${esc(b.id)}" tabindex="0">${b.img?`<img src="${esc(b.img)}" alt="">`:'<div class="noimg"></div>'}
+  <div><b>${esc(b.title)}</b><br>${esc(author(b))}<br><small>${esc([b.pub,b.year,b.series&&b.series+' '+(b.vol||''),b.status].filter(Boolean).join(', '))}</small></div></div>`).join('')
+  ||(books.length?'<p>Δεν βρέθηκε βιβλίο.</p>':'<p>Σκάναρε το πρώτο σου βιβλίο ή πάτησε «Προσθήκη».</p>');
+}
+const q_=$('q');
+q_.oninput=flt.onchange=render;
+list.onclick=e=>{const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id===d.dataset.id))};
+list.onkeydown=e=>{if(e.key==='Enter')e.target.click()};
+
+function edit(b,isbn=''){
+  cur=b||null; f.reset(); msg.textContent='';
+  keys.forEach(k=>F[k].value=b?.[k]||'');
+  if(isbn)F.isbn.value=isbn;
+  img=b?.img||''; prev.src=img; prev.hidden=!img; del.hidden=!b;
+  for(const [el,k] of [[grl,'gr'],[enl,'en']]) el.innerHTML=[...new Set(books.map(x=>x[k]).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
+  dlg.showModal();
+}
+add.onclick=()=>edit();
+
+// Συμπληρώνει το δεύτερο όνομα του συγγραφέα από παλιότερες καταχωρίσεις
+function pair(a,b){
+  const hit=F[a].value&&books.find(x=>norm(x[a])===norm(F[a].value)&&x[b]);
+  if(hit&&!F[b].value)F[b].value=hit[b];
+}
+F.gr.onchange=()=>pair('gr','en'); F.en.onchange=()=>pair('en','gr');
+
+async function lookup(){
+  const n=clean(F.isbn.value); if(!n)return;
+  msg.textContent='Ψάχνω…';
+  let r=null;
+  try{
+    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?q=isbn:'+n)).json();
+    const v=j.items?.[0]?.volumeInfo;
+    if(v)r={title:v.title,a:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')};
+  }catch{}
+  if(!r)try{
+    const j=await (await fetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${n}&format=json&jscmd=data`)).json();
+    const v=j['ISBN:'+n];
+    if(v)r={title:v.title,a:v.authors?.[0]?.name,pub:v.publishers?.[0]?.name,year:v.publish_date?.match(/\d{4}/)?.[0],cover:v.cover?.medium};
+  }catch{}
+  if(!r){msg.textContent='Δεν βρέθηκε ή δεν υπάρχει σύνδεση. Συμπλήρωσε με το χέρι.';return}
+  for(const k of ['title','pub','year']) if(r[k]&&!F[k].value)F[k].value=r[k];
+  if(r.a){const k=/[α-ω]/i.test(norm(r.a))?'gr':'en'; if(!F[k].value){F[k].value=r.a;F[k].onchange()}}
+  if(r.cover&&!img){img=r.cover;prev.src=img;prev.hidden=false}
+  msg.textContent='Βρέθηκε. Έλεγξε τα στοιχεία.';
+}
+findb.onclick=lookup;
+
+photo.onchange=async()=>{
+  if(!photo.files[0])return;
+  const bm=await createImageBitmap(photo.files[0]), s=Math.min(1,400/bm.width);
+  const c=document.createElement('canvas'); c.width=bm.width*s; c.height=bm.height*s;
+  c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+  img=c.toDataURL('image/jpeg',.75); prev.src=img; prev.hidden=false;
+};
+
+f.onsubmit=e=>{
+  e.preventDefault();
+  const b={id:cur?.id||Date.now()+'-'+Math.random().toString(36).slice(2),added:cur?.added||new Date().toISOString(),img};
+  keys.forEach(k=>b[k]=F[k].value.trim()); b.isbn=clean(b.isbn);
+  const dup=books.find(x=>x.id!==b.id&&((b.isbn&&x.isbn===b.isbn)||(norm(x.title)===norm(b.title)&&x.vol===b.vol&&norm(author(x))===norm(author(b)))));
+  if(dup&&!confirm(`Το έχεις ήδη: «${dup.title}». Να αποθηκευτεί και δεύτερη φορά;`))return;
+  store().put(b).onsuccess=()=>{dlg.close();load()};
+};
+del.onclick=()=>{if(confirm('Να διαγραφεί το βιβλίο;'))store().delete(cur.id).onsuccess=()=>{dlg.close();load()}};
+
+function stopCam(){stream?.getTracks().forEach(t=>t.stop());stream=null;if(cam.open)cam.close()}
+stopb.onclick=stopCam; cam.oncancel=stopCam;
+scan.onclick=async()=>{
+  if(!('BarcodeDetector' in window)){alert('Ο browser δεν υποστηρίζει σκανάρισμα. Γράψε το ISBN.');return edit()}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    vid.srcObject=stream; cam.showModal(); await vid.play();
+    const det=new BarcodeDetector({formats:['ean_13']});
+    while(stream){
+      const code=(await det.detect(vid)).map(c=>c.rawValue).find(v=>/^97[89]/.test(v));
+      if(code&&stream){
+        stopCam();
+        const old=books.find(b=>b.isbn===code);
+        if(old){alert(`Το έχεις ήδη: «${old.title}»`);edit(old)}else{edit(null,code);lookup()}
+        return;
+      }
+      await new Promise(r=>setTimeout(r,200));
+    }
+  }catch{stopCam();alert('Δεν άνοιξε η κάμερα. Έλεγξε την άδεια ή γράψε το ISBN.')}
+};
+
+function count(fn){
+  const m={};books.forEach(b=>{const k=fn(b);if(k){const n=norm(k);m[n]??=[k,0];m[n][1]++}});
+  return Object.values(m).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<li>${esc(k)}: ${n}</li>`).join('')||'<li>Δεν υπάρχουν στοιχεία ακόμη.</li>';
+}
+stat.onclick=()=>{
+  const ser={};books.forEach(b=>{if(b.series&&+b.vol)(ser[norm(b.series)]??=[b.series,new Set])[1].add(+b.vol)});
+  const miss=Object.values(ser).map(([name,v])=>{const m=[];for(let i=1;i<Math.max(...v);i++)if(!v.has(i))m.push(i);return m.length?`<li>${esc(name)}: ${m.join(', ')}</li>`:''}).join('');
+  const who=b=>{const same=b.en?b:books.find(x=>x.en&&b.gr&&norm(x.gr)===norm(b.gr));return same?.en||b.gr};
+  const sec=(t,h)=>`<h3>${t}</h3><ul>${h}</ul>`;
+  sbody.innerHTML=`<p>Σύνολο βιβλίων: <b>${books.length}</b></p>`+sec('Κατάσταση',count(b=>b.status))+sec('Συγγραφείς',count(who))+sec('Εκδόσεις',count(b=>b.pub))+sec('Προσθήκες ανά μήνα',count(b=>b.added?.slice(0,7)))+sec('Τόμοι που λείπουν',miss||'<li>Κανένας ανάμεσα σε όσους έχεις.</li>');
+  stats.showModal();
+};
+
+exp.onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(books)],{type:'application/json'}));
+  a.download='vivliothiki-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+};
+imp.onchange=async()=>{
+  try{
+    const data=JSON.parse(await imp.files[0].text());
+    if(!Array.isArray(data)||!data.every(b=>b.id&&typeof b.title==='string'))throw 0;
+    if(confirm(`Να εισαχθούν ${data.length} βιβλία; Όσα υπάρχουν ήδη θα ενημερωθούν.`)){
+      const t=db.transaction('books','readwrite');data.forEach(b=>t.objectStore('books').put(b));t.oncomplete=load;
+    }
+  }catch{alert('Αυτό το αρχείο δεν είναι αντίγραφο της βιβλιοθήκης.')}
+  imp.value='';
+};
+</script></body></html>
