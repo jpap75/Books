@@ -30,6 +30,8 @@ video{width:100%}#prev{max-height:140px}
 <button id="stat">Στατιστικά</button>
 <button id="exp">Αντίγραφο</button>
 <label class="file" style="margin:0">Επαναφορά<input type="file" id="imp" accept=".json" hidden></label>
+<button id="expcsv">Εξαγωγή CSV</button>
+<label class="file" style="margin:0">Εισαγωγή CSV<input type="file" id="impcsv" accept=".csv,text/csv,text/comma-separated-values" hidden></label>
 </div>
 <div class="bar"><input id="q" placeholder="Αναζήτηση: τίτλος, συγγραφέας, ISBN, κατηγορία">
 <select id="flt"><option value="">Όλα</option><option>Διαβασμένο</option><option>Θέλω να το διαβάσω</option></select></div>
@@ -48,7 +50,7 @@ video{width:100%}#prev{max-height:140px}
 <button type="button" id="finda">Εύρεση με συγγραφέα</button> <span id="amsg"></span><div id="ares"></div>
 <label>Εκδόσεις<input name="pub"></label>
 <label>Έτος κυκλοφορίας<input name="year" inputmode="numeric"></label>
-<label>Ποια έκδοση είναι<input name="ed"></label>
+<label>Έκδοση<input name="ed"></label>
 <div class="bar"><button type="button" id="toggleSeries">+ Σειρά</button><button type="button" id="toggleVol">+ Τόμος</button></div>
 <label id="lblSeries" hidden>Σειρά<input name="series" list="srl"></label>
 <label id="lblVol" hidden>Τόμος<input name="vol" type="number" min="1"></label>
@@ -528,6 +530,98 @@ exp.onclick=()=>{
   a.download='vivliothiki-'+new Date().toISOString().slice(0,10)+'.json';
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+const csvCols=[['isbn','ISBN'],['title','Τίτλος'],['author','Συγγραφέας'],['pub','Εκδόσεις'],['year','Έτος κυκλοφορίας'],['ed','Έκδοση'],['series','Σειρά'],['vol','Τόμος'],['genre','Κατηγορία'],['status','Κατάσταση'],['alAuthor','Συγγραφέας (άλλη γραφή)'],['alPub','Εκδόσεις (άλλη γραφή)'],['added','Προστέθηκε'],['id','Κωδικός']];
+function toCsv(list){
+  const cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const rows=list.map(b=>csvCols.map(([k])=>{
+    const v=k==='alAuthor'?b.al?.author:k==='alPub'?b.al?.pub:b[k];
+    // ="..." ώστε το Excel να μην κάνει το ISBN αριθμό
+    return k==='isbn'&&v?cell('="'+v+'"'):cell(v);
+  }).join(';'));
+  return '\ufeff'+[csvCols.map(c=>cell(c[1])).join(';'),...rows].join('\r\n');
+}
+function parseCsv(text){
+  text=text.replace(/^\ufeff/,'');
+  const head=text.split(/\r?\n/,1)[0];
+  const sep=[';',',','\t'].sort((a,b)=>head.split(b).length-head.split(a).length)[0];
+  const rows=[];
+  let row=[],val='',quoted=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(quoted){
+      if(c!=='"')val+=c;
+      else if(text[i+1]==='"'){val+='"';i++}
+      else quoted=false;
+    }else if(c==='"'&&!val)quoted=true;
+    else if(c===sep){row.push(val);val=''}
+    else if(c==='\n'||c==='\r'){
+      if(c==='\r'&&text[i+1]==='\n')i++;
+      row.push(val);rows.push(row);row=[];val='';
+    }else val+=c;
+  }
+  if(val||row.length){row.push(val);rows.push(row)}
+  return rows.filter(r=>r.some(x=>x.trim()));
+}
+const sameBook=(x,b)=>(x.isbn&&b.isbn&&isbnKey(x.isbn)===isbnKey(b.isbn))||(norm(x.title)===norm(b.title)&&norm(x.author)===norm(b.author)&&String(x.vol??'')===String(b.vol??''));
+function planCsvImport(rows,existing){
+  const head=(rows[0]||[]).map(norm);
+  const cols=csvCols.map(([k,label])=>[k,head.indexOf(norm(label))]).filter(c=>c[1]>=0);
+  if(!cols.some(c=>c[0]==='title'))throw new Error('head');
+  const plan={put:[],added:0,updated:0,skipped:0,badIsbn:0};
+  const seen=new Set();
+  for(const r of rows.slice(1)){
+    const d={};
+    for(const [k,i] of cols)d[k]=(r[i]??'').trim();
+    if(d.isbn!==undefined){
+      if(/\de\+\d/i.test(d.isbn)){plan.badIsbn++;delete d.isbn}
+      else d.isbn=isbnKey(d.isbn);
+    }
+    const old=d.id?existing.find(x=>x.id===d.id):null;
+    const b={img:'',...old,al:{...old?.al}};
+    for(const k of [...keys,'id','added'])if(d[k]!==undefined)b[k]=d[k];
+    for(const [k,al] of [['alAuthor','author'],['alPub','pub']])if(d[k]!==undefined){if(d[k])b.al[al]=d[k];else delete b.al[al]}
+    for(const k of keys)b[k]??='';
+    if(!b.title||(b.id&&seen.has(b.id))){plan.skipped++;continue}
+    if(!Number(b.vol)||Number(b.vol)<1)b.vol='';
+    if(old){b.added=old.added;plan.updated++}
+    else{
+      if(existing.some(x=>sameBook(x,b))||plan.put.some(x=>sameBook(x,b))){plan.skipped++;continue}
+      b.id||=Date.now()+'-'+Math.random().toString(36).slice(2);
+      b.added||=new Date().toISOString();
+      plan.added++;
+    }
+    seen.add(b.id);
+    plan.put.push(b);
+  }
+  return plan;
+}
+function download(data,type,ext){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([data],{type}));
+  a.download='vivliothiki-'+new Date().toISOString().slice(0,10)+ext;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+expcsv.onclick=()=>download(toCsv(books),'text/csv;charset=utf-8','.csv');
+impcsv.onchange=async()=>{
+  if(!impcsv.files[0])return;
+  try{
+    const buf=await impcsv.files[0].arrayBuffer();
+    let text;
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(buf)}
+    catch{text=new TextDecoder('windows-1253').decode(buf)}
+    const p=planCsvImport(parseCsv(text),books);
+    const info=`Νέα: ${p.added}\nΕνημέρωση: ${p.updated}\nΠαραλείπονται (διπλότυπα ή χωρίς τίτλο): ${p.skipped}`+(p.badIsbn?`\nISBN χαλασμένα από το Excel (δεν εισάγονται): ${p.badIsbn}`:'');
+    if(!p.put.length)alert('Δεν υπάρχει κάτι να εισαχθεί.\n'+info);
+    else if(confirm(info+'\n\nΝα γίνει η εισαγωγή;')){
+      const t=db.transaction('books','readwrite');
+      p.put.forEach(b=>t.objectStore('books').put(b));
+      t.oncomplete=load;
+      t.onerror=()=>alert('Η εισαγωγή απέτυχε.');
+    }
+  }catch{alert('Το αρχείο δεν διαβάζεται. Χρειάζεται CSV με στήλη «Τίτλος».')}
+  impcsv.value='';
 };
 imp.onchange=async()=>{
   try{
