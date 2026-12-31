@@ -44,8 +44,9 @@ video{width:100%}#prev{max-height:140px}
 <label>Εκδόσεις<input name="pub"></label>
 <label>Έτος κυκλοφορίας<input name="year" inputmode="numeric"></label>
 <label>Ποια έκδοση είναι<input name="ed"></label>
-<label>Σειρά<input name="series"></label>
-<label>Τόμος<input name="vol" type="number" min="1"></label>
+<button type="button" id="toggleSeries">+ Σειρά / Τόμος</button>
+<label id="lblSeries">Σειρά<input name="series"></label>
+<label id="lblVol">Τόμος<input name="vol" type="number" min="1"></label>
 <label>Κατηγορία / Θέμα<input name="genre" list="gnl" placeholder="π.χ. [889.3] Νεοελληνική Πεζογραφία - Μυθιστόρημα"></label>
 <label>Κατάσταση<select name="status"><option value="">—</option><option>Διαβασμένο</option><option>Θέλω να το διαβάσω</option></select></label>
 <label>Φωτογραφία<input type="file" id="photo" accept="image/*"></label>
@@ -60,6 +61,16 @@ let db, books=[], cur=null, raw={}, img='', stream, searchSeq=0, isbnAbort=null,
 const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function syncSeriesFields(hasSeries){
+  lblSeries.hidden=!hasSeries;
+  lblVol.hidden=!hasSeries;
+  toggleSeries.hidden=hasSeries;
+}
+toggleSeries.onclick=()=>{
+  syncSeriesFields(true);
+  F.series.focus();
+};
 
 function isValidIsbn10(s){
   if(!/^\d{9}[\dX]$/.test(s))return false;
@@ -178,6 +189,8 @@ function edit(b,isbn=''){
   cur=b||null; f.reset();
   msg.textContent=tmsg.textContent=amsg.textContent=res.innerHTML=ares.innerHTML=grLinks.innerHTML='';
   keys.forEach(k=>F[k].value=b?.[k]??'');
+  const hasSeries=Boolean((b?.series||'').trim()||String(b?.vol||'').trim());
+  syncSeriesFields(hasSeries);
   raw={author:b?.author,pub:b?.pub};
   if(isbn){F.isbn.value=isbn;renderGrLinks(clean(isbn))}
   else if(b?.isbn)renderGrLinks(clean(b.isbn));
@@ -407,6 +420,7 @@ f.onsubmit=e=>{
   tidy();
   const b={id:cur?.id||Date.now()+'-'+Math.random().toString(36).slice(2),added:cur?.added||new Date().toISOString(),img,al:{...cur?.al}};
   keys.forEach(k=>b[k]=F[k].value.trim());
+  if(!Number(b.vol)||Number(b.vol)<1)b.vol='';
   b.author=authorLastFirstNoComma(b.author);
   const normIsbn=normalizeIsbnVariants(F.isbn.value);
   b.isbn=normIsbn.canonical||clean(F.isbn.value);
@@ -476,8 +490,8 @@ function applyBiblionetData(d){
   if(d.author){F.author.value=d.author;raw.author=d.author}
   if(d.pub){F.pub.value=d.pub;raw.pub=d.pub}
   if(d.year)F.year.value=String(d.year).match(/\d{4}/)?.[0]||'';
-  if(d.series)F.series.value=d.series;
-  if(d.vol)F.vol.value=String(d.vol).replace(/\D/g,'');
+  if(d.series){F.series.value=d.series;syncSeriesFields(true)}
+  if(d.vol){F.vol.value=String(d.vol).replace(/\D/g,'');syncSeriesFields(true)}
   if(d.genre&&!F.genre.value)F.genre.value=d.genre;
   tidy();
   if(isbnClean){F.isbn.value=isbnClean;renderGrLinks(isbnClean)}
