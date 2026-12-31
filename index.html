@@ -18,8 +18,6 @@ dialog [hidden],#dlg [hidden],label[hidden],button[hidden]{display:none!importan
 dialog{width:min(94vw,500px);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 video{width:100%}#prev{max-height:140px}
 .prev-wrap{display:flex;align-items:flex-end;gap:8px;margin:8px 0}
-.gr-links{font-size:13px;margin:4px 0}
-
 .stat-link{all:unset;cursor:pointer;display:flex;justify-content:space-between;width:100%;padding:4px 6px;border-radius:4px;box-sizing:border-box}
 .stat-link:hover{background:var(--line)}
 .stat-list{list-style:none;margin:0;padding:0}
@@ -43,7 +41,6 @@ video{width:100%}#prev{max-height:140px}
 <dialog id="dlg"><form id="f">
 <label>ISBN<input name="isbn" inputmode="numeric"></label>
 <button type="button" id="findb">Εύρεση από ISBN</button> <span id="msg"></span>
-<div id="grLinks" class="gr-links"></div>
 <label>Τίτλος<input name="title" required></label>
 <button type="button" id="findt">Εύρεση με τίτλο</button> <span id="tmsg"></span><div id="res"></div>
 <label>Συγγραφέας<input name="author" list="aul"></label>
@@ -117,12 +114,6 @@ function normalizeIsbnVariants(rawIsbn){
 }
 function biblionetUrl(code){
   return 'https://www.biblionet.gr/%CF%80%CF%81%CE%BF%CF%8A%CF%8C%CE%BD/?isbn='+encodeURIComponent(code);
-}
-function renderGrLinks(code){
-  if(!code){grLinks.innerHTML='';return}
-  const bib=biblionetUrl(code);
-  const nlg='https://www.nlg.gr/collection/katalogos-isbn-issn-ismn/';
-  grLinks.innerHTML=`Ελληνικές βάσεις: <a href="${bib}" target="_blank" rel="noopener">Biblionet</a> · <a href="${nlg}" target="_blank" rel="noopener">Κατάλογος ISBN ΕΒΕ</a>`;
 }
 
 const open=indexedDB.open('library',1);
@@ -212,14 +203,13 @@ list.onkeydown=e=>{if(e.key==='Enter'){const d=e.target.closest('.book');if(d)ed
 
 function edit(b,isbn=''){
   cur=b||null; f.reset();
-  msg.textContent=tmsg.textContent=amsg.textContent=res.innerHTML=ares.innerHTML=grLinks.innerHTML='';
+  msg.textContent=tmsg.textContent=amsg.textContent=res.innerHTML=ares.innerHTML='';
   keys.forEach(k=>F[k].value=b?.[k]??'');
   const seriesVal=(b?.series||'').trim();
   const volVal=(b?.vol??'').toString().trim();
   syncSeriesFields(Boolean(seriesVal),Boolean(volVal&&volVal!=='0'));
   raw={author:b?.author,pub:b?.pub};
-  if(isbn){F.isbn.value=isbn;renderGrLinks(clean(isbn))}
-  else if(b?.isbn)renderGrLinks(clean(b.isbn));
+  if(isbn)F.isbn.value=isbn;
   setImg(b?.img||'');
   del.hidden=!b;
   aul.innerHTML=[...new Set(books.map(x=>x.author).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
@@ -229,7 +219,6 @@ function edit(b,isbn=''){
 }
 add.onclick=()=>edit();
 
-// Χωρίζει τιμές τύπου «latin / ελληνικά»
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const capAll=s=>s.replace(/(^|[\s.-])(\p{Ll})/gu,(m,a,c)=>a+c.toUpperCase());
 const isGr=s=>/[\u0370-\u03ff\u1f00-\u1fff]/.test(s);
@@ -237,7 +226,6 @@ function both(s){
   const p=s.split(/\s+\/\s+/).map(x=>x.trim()).filter(Boolean), g=p.find(isGr), l=p.find(x=>!isGr(x));
   return g&&l?{g,l}:null;
 }
-// Είναι το λατινικό όνομα απλή μεταγραφή του ελληνικού (greeklish);
 const GL={α:'a',β:'v',γ:'g',δ:'d',ε:'e',ζ:'z',η:'i',θ:'th',ι:'i',κ:'k',λ:'l',μ:'m',ν:'n',ξ:'x',ο:'o',π:'p',ρ:'r',σ:'s',ς:'s',τ:'t',υ:'y',φ:'f',χ:'ch',ψ:'ps',ω:'o'};
 const sound=s=>norm(s).replace(/[α-ω]/g,c=>GL[c]||c).replace(/[^a-z]/g,'')
   .replace(/ch|kh/g,'x').replace(/ks/g,'x').replace(/ph/g,'f').replace(/w/g,'o').replace(/ou|oy/g,'u').replace(/[yh](?![aeiou])/g,'i').replace(/ei|oi|yi/g,'i')
@@ -261,7 +249,6 @@ function tidy(){
 }
 F.author.onchange=()=>known('author'); F.pub.onchange=()=>known('pub');
 
-// Επώνυμο πρώτο, χωρίς κόμμα (π.χ. «Νίκος Καζαντζάκης» -> «Καζαντζάκης Νίκος»)
 function authorLastFirstNoComma(name){
   const s=(name||'').trim().replace(/\s+/g,' ');
   if(!s)return s;
@@ -279,8 +266,7 @@ function authorLastFirstNoComma(name){
 
 async function lookup(){
   const info=normalizeIsbnVariants(F.isbn.value);
-  if(!info.canonical){renderGrLinks('');return}
-  renderGrLinks(info.canonical);
+  if(!info.canonical)return;
   if(!info.valid){msg.textContent='Το ISBN δεν φαίνεται έγκυρο (έλεγξε τα ψηφία).';return}
   F.isbn.value=info.canonical;
 
@@ -543,8 +529,8 @@ function applyBiblionetData(d){
   if(d.vol){F.vol.value=String(d.vol).replace(/\D/g,'');syncSeriesFields(!lblSeries.hidden,true)}
   if(d.genre&&!F.genre.value)F.genre.value=d.genre;
   tidy();
-  if(isbnClean){F.isbn.value=isbnClean;renderGrLinks(isbnClean)}
-  else{F.isbn.focus()}
+  if(isbnClean)F.isbn.value=isbnClean;
+  else F.isbn.focus();
   if(d.cover&&!img){
     fetchCoverAsDataUrl(d.cover).then(src=>{if(src&&!img)setImg(src)});
   }
