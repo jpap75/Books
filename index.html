@@ -93,9 +93,12 @@ function normalizeIsbnVariants(rawIsbn){
   if(isValidIsbn10(n)){const i13=isbn10To13(n);return{valid:true,canonical:i13,variants:[i13,n]}}
   return{valid:false,canonical:n,variants:n?[n]:[]};
 }
+function biblionetUrl(code){
+  return 'https://www.biblionet.gr/%CF%80%CF%81%CE%BF%CF%8A%CF%8C%CE%BD/?isbn='+encodeURIComponent(code);
+}
 function renderGrLinks(code){
   if(!code){grLinks.innerHTML='';return}
-  const bib='https://www.biblionet.gr/%CF%80%CF%81%CE%BF%CF%8A%CF%8C%CE%BD/?isbn='+encodeURIComponent(code);
+  const bib=biblionetUrl(code);
   const nlg='https://www.nlg.gr/collection/katalogos-isbn-issn-ismn/';
   grLinks.innerHTML=`Ελληνικές βάσεις: <a href="${bib}" target="_blank" rel="noopener">Biblionet</a> · <a href="${nlg}" target="_blank" rel="noopener">Κατάλογος ISBN ΕΒΕ</a>`;
 }
@@ -273,12 +276,14 @@ async function lookup(){
   }
 
   let fallbackCover='';
-  for(const code of info.variants){
-    const url=`https://covers.openlibrary.org/b/isbn/${code}-M.jpg?default=false`;
-    try{
-      const r=await fetch(url,{signal:ctrl.signal});
-      if(r.ok){fallbackCover=url;break}
-    }catch{}
+  if(!img){
+    for(const code of info.variants){
+      const url=`https://covers.openlibrary.org/b/isbn/${code}-M.jpg?default=false`;
+      try{
+        const r=await fetch(url,{signal:ctrl.signal});
+        if(r.ok){fallbackCover=url;break}
+      }catch{}
+    }
   }
 
   if(ctrl.signal.aborted||seq!==searchSeq)return;
@@ -287,10 +292,13 @@ async function lookup(){
   if(!r){
     if(fallbackCover&&!img){
       setImg(await fetchCoverAsDataUrl(fallbackCover));
-      msg.textContent='Βρέθηκε μόνο εξώφυλλο. Συμπλήρωσε τα στοιχεία χειροκίνητα.';
-      return;
+      msg.innerHTML=`Βρέθηκε μόνο εξώφυλλο. <a href="${biblionetUrl(info.canonical)}" target="_blank" rel="noopener">Έλεγχος στη Biblionet</a>`;
+    }else{
+      msg.innerHTML=`Δεν βρέθηκε. <a href="${biblionetUrl(info.canonical)}" target="_blank" rel="noopener">Έλεγχος στη Biblionet</a>`;
     }
-    msg.textContent='Δεν βρέθηκε ή δεν υπάρχει σύνδεση. Γράψε τον τίτλο ή τον συγγραφέα, ή συμπλήρωσε με το χέρι.';
+    if(confirm('Δεν βρέθηκε το ISBN. Να ανοίξει έλεγχος στη Biblionet;')){
+      window.open(biblionetUrl(info.canonical),'_blank','noopener');
+    }
     return;
   }
   for(const k of ['title','pub','year']) if(r[k]&&!F[k].value)F[k].value=r[k];
