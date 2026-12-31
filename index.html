@@ -38,6 +38,7 @@ video{width:100%}#prev{max-height:140px}
 <label>Τίτλος<input name="title" required></label>
 <button type="button" id="findt">Εύρεση με τίτλο</button> <span id="tmsg"></span><div id="res"></div>
 <label>Συγγραφέας<input name="author" list="aul"></label>
+<button type="button" id="finda">Εύρεση με συγγραφέα</button> <span id="amsg"></span><div id="ares"></div>
 <label>Εκδόσεις<input name="pub"></label>
 <label>Έτος κυκλοφορίας<input name="year" inputmode="numeric"></label>
 <label>Ποια έκδοση είναι<input name="ed"></label>
@@ -104,7 +105,8 @@ list.onclick=e=>{const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id=
 list.onkeydown=e=>{if(e.key==='Enter'){const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id===d.dataset.id))}};
 
 function edit(b,isbn=''){
-  cur=b||null; f.reset(); msg.textContent=tmsg.textContent=res.innerHTML='';
+  cur=b||null; f.reset();
+  msg.textContent=tmsg.textContent=amsg.textContent=res.innerHTML=ares.innerHTML='';
   keys.forEach(k=>F[k].value=b?.[k]??'');
   raw={author:b?.author,pub:b?.pub};
   if(isbn)F.isbn.value=isbn;
@@ -163,7 +165,7 @@ async function lookup(){
     const v=j['ISBN:'+n];
     if(v)r={title:v.title,a:v.authors?.[0]?.name,pub:v.publishers?.[0]?.name,year:v.publish_date?.match(/\d{4}/)?.[0],cover:v.cover?.medium};
   }catch{}
-  if(!r){msg.textContent='Δεν βρέθηκε ή δεν υπάρχει σύνδεση. Γράψε τον τίτλο και πάτα «Εύρεση με τίτλο», ή συμπλήρωσε με το χέρι.';return}
+  if(!r){msg.textContent='Δεν βρέθηκε ή δεν υπάρχει σύνδεση. Γράψε τον τίτλο ή τον συγγραφέα, ή συμπλήρωσε με το χέρι.';return}
   for(const k of ['title','pub','year']) if(r[k]&&!F[k].value)F[k].value=r[k];
   if(r.a&&!F.author.value)F.author.value=r.a;
   for(const k of ['author','pub']) if(!raw[k])raw[k]=F[k].value;
@@ -175,17 +177,17 @@ findb.onclick=lookup;
 
 let found=[];
 findt.onclick=async()=>{
-  const t=F.title.value.trim(); res.innerHTML='';
+  const t=F.title.value.trim(); res.innerHTML=ares.innerHTML=''; amsg.textContent='';
   if(!t){tmsg.textContent='Γράψε πρώτα τον τίτλο.';return}
   const seq=++searchSeq;
   tmsg.textContent='Ψάχνω…'; found=[];
   let results=[];
   try{
-    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=6&q=intitle:'+encodeURIComponent(t))).json();
+    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=8&q=intitle:'+encodeURIComponent(t))).json();
     results=(j.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
   }catch{}
   if(!results.length)try{
-    const j=await (await fetch('https://openlibrary.org/search.json?limit=6&fields=title,author_name,publisher,first_publish_year,cover_i&title='+encodeURIComponent(t))).json();
+    const j=await (await fetch('https://openlibrary.org/search.json?limit=8&fields=title,author_name,publisher,first_publish_year,cover_i&title='+encodeURIComponent(t))).json();
     // Η έρευνα εδώ δίνει στοιχεία έργου, όχι συγκεκριμένης έκδοσης: χωρίς εκδότη και έτος
     results=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
   }catch{}
@@ -194,13 +196,38 @@ findt.onclick=async()=>{
   tmsg.textContent=found.length?'Διάλεξε το σωστό:':'Δεν βρέθηκε ή δεν υπάρχει σύνδεση.';
   res.innerHTML=found.map((r,i)=>`<button type="button" data-i="${i}" style="display:block;width:100%;text-align:left;margin:4px 0">${esc([r.title,r.author,r.pub,r.year].filter(Boolean).join(', '))}</button>`).join('');
 };
-res.onclick=async e=>{
-  const r=found[e.target.closest('button')?.dataset.i]; if(!r)return;
-  F.title.value=r.title;
+
+let afound=[];
+finda.onclick=async()=>{
+  const a=F.author.value.trim(); ares.innerHTML=res.innerHTML=''; tmsg.textContent='';
+  if(!a){amsg.textContent='Γράψε πρώτα τον συγγραφέα.';return}
+  const seq=++searchSeq;
+  amsg.textContent='Ψάχνω…'; afound=[];
+  let results=[];
+  try{
+    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=8&q=inauthor:'+encodeURIComponent(a))).json();
+    results=(j.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
+  }catch{}
+  if(!results.length)try{
+    const j=await (await fetch('https://openlibrary.org/search.json?limit=8&fields=title,author_name,cover_i&author='+encodeURIComponent(a))).json();
+    results=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
+  }catch{}
+  if(seq!==searchSeq)return;
+  afound=results;
+  amsg.textContent=afound.length?'Διάλεξε βιβλίο:':'Δεν βρέθηκε ή δεν υπάρχει σύνδεση.';
+  ares.innerHTML=afound.map((r,i)=>`<button type="button" data-i="${i}" style="display:block;width:100%;text-align:left;margin:4px 0">${esc([r.title,r.author,r.pub,r.year].filter(Boolean).join(', '))}</button>`).join('');
+};
+
+async function applyResult(r, outEl, msgEl){
+  if(!r)return;
+  if(r.title&&!F.title.value)F.title.value=r.title;
+  else if(r.title&&msgEl===tmsg)F.title.value=r.title;
   for(const k of ['author','pub','year']) if(r[k]&&!F[k].value){F[k].value=r[k];raw[k]=r[k]}
   if(r.cover&&!img){setImg(await fetchCoverAsDataUrl(r.cover))}
-  tidy(); res.innerHTML=''; tmsg.textContent='Έλεγξε εκδότη και έτος.';
-};
+  tidy(); outEl.innerHTML=''; msgEl.textContent='Έλεγξε εκδότη και έτος.';
+}
+res.onclick=e=>applyResult(found[e.target.closest('button')?.dataset.i], res, tmsg);
+ares.onclick=e=>applyResult(afound[e.target.closest('button')?.dataset.i], ares, amsg);
 
 photo.onchange=async()=>{
   if(!photo.files[0])return;
