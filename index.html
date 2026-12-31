@@ -62,7 +62,7 @@ video{width:100%}#prev{max-height:140px}
 <script>
 const $=id=>document.getElementById(id), F=f.elements;
 const keys=['isbn','title','author','pub','year','ed','series','vol','genre','status'];
-let db, books=[], cur=null, raw={}, img='', stream, searchSeq=0, isbnAbort=null, hashHandled='', activeFilter=null;
+let db, books=[], cur=null, raw={}, img='', stream, searchSeq=0, searchAbort=null, formSeq=0, hashHandled='', activeFilter=null;
 const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -112,6 +112,7 @@ function normalizeIsbnVariants(rawIsbn){
   if(isValidIsbn10(n)){const i13=isbn10To13(n);return{valid:true,canonical:i13,variants:[i13,n]}}
   return{valid:false,canonical:n,variants:n?[n]:[]};
 }
+const isbnKey=s=>normalizeIsbnVariants(String(s??'')).canonical;
 function biblionetUrl(code){
   return 'https://www.biblionet.gr/%CF%80%CF%81%CE%BF%CF%8A%CF%8C%CE%BD/?isbn='+encodeURIComponent(code);
 }
@@ -150,7 +151,19 @@ async function fetchCoverAsDataUrl(url){
   }
 }
 
+function cancelSearch(){
+  searchAbort?.abort();
+  searchSeq++;
+  for(const el of [msg,tmsg,amsg]) if(el.textContent==='Ψάχνω…')el.textContent='';
+}
+function newSearch(){
+  cancelSearch();
+  searchAbort=new AbortController();
+  return{seq:searchSeq,signal:searchAbort.signal};
+}
+
 async function fetchJsonSafe(url,signal,timeoutMs=7000){
+  if(signal?.aborted)return null;
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(),timeoutMs);
   const onAbort=()=>ctrl.abort();
@@ -202,6 +215,7 @@ list.onclick=e=>{const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id=
 list.onkeydown=e=>{if(e.key==='Enter'){const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id===d.dataset.id))}};
 
 function edit(b,isbn=''){
+  cancelSearch(); formSeq++;
   cur=b||null; f.reset();
   msg.textContent=tmsg.textContent=amsg.textContent=res.innerHTML=ares.innerHTML='';
   keys.forEach(k=>F[k].value=b?.[k]??'');
@@ -218,6 +232,7 @@ function edit(b,isbn=''){
   dlg.showModal();
 }
 add.onclick=()=>edit();
+dlg.addEventListener('close',cancelSearch);
 
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const capAll=s=>s.replace(/(^|[\s.-])(\p{Ll})/gu,(m,a,c)=>a+c.toUpperCase());
@@ -234,7 +249,7 @@ function conv(b){
   if(b.author!==undefined)return b;
   const {gr='',en='',...r}=b, a=both(gr), g=a?a.g:gr, l=a?a.l:en;
   const foreign=l&&(!g||sound(g)!==sound(l));
-  return {...r,author:capAll(foreign?l:g||l),al:foreign&&g?{author:capAll(g)}:{}};
+  return {...r,author:capAll(foreign?l:g||l),al:{...r.al,...(foreign&&g?{author:capAll(g)}:{})}};
 }
 function known(k){
   const v=norm(F[k].value), hit=v&&books.find(x=>x.al?.[k]&&norm(x.al[k])===v);
@@ -270,10 +285,8 @@ async function lookup(){
   if(!info.valid){msg.textContent='Το ISBN δεν φαίνεται έγκυρο (έλεγξε τα ψηφία).';return}
   F.isbn.value=info.canonical;
 
-  isbnAbort?.abort();
-  const ctrl=new AbortController();
-  isbnAbort=ctrl;
-  const seq=++searchSeq;
+  const {seq,signal}=newSearch();
+  const form=formSeq;
   msg.textContent='Ψάχνω…';
 
   const candidates=[];
@@ -287,8 +300,8 @@ async function lookup(){
   };
 
   for(const vCode of info.variants){
-    if(ctrl.signal.aborted||seq!==searchSeq)return;
-    const j=await fetchJsonSafe('https://www.googleapis.com/books/v1/volumes?q=isbn:'+encodeURIComponent(vCode),ctrl.signal);
+    if(seq!==searchSeq)return;
+    const j=await fetchJsonSafe('https://www.googleapis.com/books/v1/volumes?q=isbn:'+encodeURIComponent(vCode),signal);
     for(const item of j?.items||[]){
       const v=item.volumeInfo||{};
       const ids=(v.industryIdentifiers||[]).map(x=>clean(x.identifier));
@@ -307,7 +320,7 @@ async function lookup(){
 
   if(!candidates.some(x=>x.exact)){
     const keysParam=info.variants.map(c=>`ISBN:${c}`).join(',');
-    const j=await fetchJsonSafe(`https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(keysParam)}&format=json&jscmd=data`,ctrl.signal);
+    const j=await fetchJsonSafe(`https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(keysParam)}&format=json&jscmd=data`,signal);
     if(j){
       for(const code of info.variants){
         const v=j['ISBN:'+code];
@@ -329,18 +342,20 @@ async function lookup(){
     for(const code of info.variants){
       const url=`https://covers.openlibrary.org/b/isbn/${code}-M.jpg?default=false`;
       try{
-        const r=await fetch(url,{signal:ctrl.signal});
+        const r=await fetch(url,{signal:signal});
         if(r.ok){fallbackCover=url;break}
       }catch{}
     }
   }
 
-  if(ctrl.signal.aborted||seq!==searchSeq)return;
+  if(seq!==searchSeq)return;
   const exactList=candidates.filter(x=>x.exact);
   const r=(exactList.length?exactList:candidates)[0];
   if(!r){
     if(fallbackCover&&!img){
-      setImg(await fetchCoverAsDataUrl(fallbackCover));
+      const src=await fetchCoverAsDataUrl(fallbackCover);
+      if(form!==formSeq||seq!==searchSeq)return;
+      setImg(src);
       msg.innerHTML=`Βρέθηκε μόνο εξώφυλλο. <a href="${biblionetUrl(info.canonical)}" target="_blank" rel="noopener">Έλεγχος στη Biblionet</a>`;
     }else{
       msg.innerHTML=`Δεν βρέθηκε. <a href="${biblionetUrl(info.canonical)}" target="_blank" rel="noopener">Έλεγχος στη Biblionet</a>`;
@@ -354,7 +369,11 @@ async function lookup(){
   if(r.a&&!F.author.value)F.author.value=authorLastFirstNoComma(r.a);
   for(const k of ['author','pub']) if(!raw[k]&&F[k].value)raw[k]=F[k].value;
   const coverUrl=r.cover||fallbackCover;
-  if(coverUrl&&!img){setImg(await fetchCoverAsDataUrl(coverUrl))}
+  if(coverUrl&&!img){
+    const src=await fetchCoverAsDataUrl(coverUrl);
+    if(form!==formSeq)return;
+    if(!img)setImg(src);
+  }
   tidy();
   msg.textContent=exactList.length?'Βρέθηκε (ταύτιση ISBN). Έλεγξε τα στοιχεία.':'Βρέθηκε πιθανή αντιστοίχιση. Έλεγξε τα στοιχεία.';
 }
@@ -365,16 +384,16 @@ let found=[];
 findt.onclick=async()=>{
   const t=F.title.value.trim(); res.innerHTML=ares.innerHTML=''; amsg.textContent='';
   if(!t){tmsg.textContent='Γράψε πρώτα τον τίτλο.';return}
-  const seq=++searchSeq;
+  const {seq,signal}=newSearch();
   tmsg.textContent='Ψάχνω…'; found=[];
   let results=[];
   try{
-    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=8&q=intitle:'+encodeURIComponent(t))).json();
-    results=(j.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
+    const j=await fetchJsonSafe('https://www.googleapis.com/books/v1/volumes?maxResults=8&q=intitle:'+encodeURIComponent(t),signal);
+    results=(j?.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
   }catch{}
   if(!results.length)try{
-    const j=await (await fetch('https://openlibrary.org/search.json?limit=8&fields=title,author_name,publisher,first_publish_year,cover_i&title='+encodeURIComponent(t))).json();
-    results=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
+    const j=await fetchJsonSafe('https://openlibrary.org/search.json?limit=8&fields=title,author_name,publisher,first_publish_year,cover_i&title='+encodeURIComponent(t),signal);
+    results=(j?.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
   }catch{}
   if(seq!==searchSeq)return;
   found=results;
@@ -386,16 +405,16 @@ let afound=[];
 finda.onclick=async()=>{
   const a=F.author.value.trim(); ares.innerHTML=res.innerHTML=''; tmsg.textContent='';
   if(!a){amsg.textContent='Γράψε πρώτα τον συγγραφέα.';return}
-  const seq=++searchSeq;
+  const {seq,signal}=newSearch();
   amsg.textContent='Ψάχνω…'; afound=[];
   let results=[];
   try{
-    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=8&q=inauthor:'+encodeURIComponent(a))).json();
-    results=(j.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
+    const j=await fetchJsonSafe('https://www.googleapis.com/books/v1/volumes?maxResults=8&q=inauthor:'+encodeURIComponent(a),signal);
+    results=(j?.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
   }catch{}
   if(!results.length)try{
-    const j=await (await fetch('https://openlibrary.org/search.json?limit=8&fields=title,author_name,cover_i&author='+encodeURIComponent(a))).json();
-    results=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
+    const j=await fetchJsonSafe('https://openlibrary.org/search.json?limit=8&fields=title,author_name,cover_i&author='+encodeURIComponent(a),signal);
+    results=(j?.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
   }catch{}
   if(seq!==searchSeq)return;
   afound=results;
@@ -409,7 +428,11 @@ async function applyResult(r,outEl,msgEl){
   if(r.title&&!F.title.value)F.title.value=r.title;
   else if(r.title&&msgEl===tmsg)F.title.value=r.title;
   for(const k of ['author','pub','year']) if(r[k]&&!F[k].value){F[k].value=r[k];raw[k]=r[k]}
-  if(r.cover&&!img){setImg(await fetchCoverAsDataUrl(r.cover))}
+  if(r.cover&&!img){
+    const form=formSeq, src=await fetchCoverAsDataUrl(r.cover);
+    if(form!==formSeq)return;
+    if(!img)setImg(src);
+  }
   tidy(); outEl.innerHTML=''; msgEl.textContent='Έλεγξε εκδότη και έτος.';
 }
 res.onclick=e=>applyResult(found[e.target.closest('button')?.dataset.i],res,tmsg);
@@ -421,7 +444,7 @@ photo.onchange=async()=>{
     const bm=await createImageBitmap(photo.files[0]);
     if(!bm.width||!bm.height)throw new Error();
     const s=Math.min(1,400/bm.width);
-    const c=document.createElement('canvas'); c.width=bm.width*s; c.height=bm.height*s;
+    const c=document.createElement('canvas'); c.width=Math.max(1,Math.round(bm.width*s)); c.height=Math.max(1,Math.round(bm.height*s));
     c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
     setImg(c.toDataURL('image/jpeg',.75));
   }catch{
@@ -439,7 +462,7 @@ f.onsubmit=e=>{
   const normIsbn=normalizeIsbnVariants(F.isbn.value);
   b.isbn=normIsbn.canonical||clean(F.isbn.value);
   for(const k of ['author','pub']) if(raw[k]&&b[k]&&isGr(raw[k])!==isGr(b[k]))b.al[k]=raw[k];
-  const dup=books.find(x=>x.id!==b.id&&((b.isbn&&x.isbn===b.isbn)||(norm(x.title)===norm(b.title)&&String(x.vol??'')===String(b.vol??'')&&norm(x.author)===norm(b.author))));
+  const dup=books.find(x=>x.id!==b.id&&((b.isbn&&isbnKey(x.isbn)===isbnKey(b.isbn))||(norm(x.title)===norm(b.title)&&String(x.vol??'')===String(b.vol??'')&&norm(x.author)===norm(b.author))));
   if(dup&&!confirm(`Το έχεις ήδη: «${dup.title}». Να αποθηκευτεί και δεύτερη φορά;`))return;
   store().put(b).onsuccess=()=>{dlg.close();load()};
 };
@@ -457,7 +480,7 @@ scan.onclick=async()=>{
       const code=(await det.detect(vid)).map(c=>c.rawValue).find(v=>/^97[89]/.test(v));
       if(code&&stream){
         stopCam();
-        const old=books.find(b=>b.isbn===code);
+        const old=books.find(b=>isbnKey(b.isbn)===isbnKey(code));
         if(old){alert(`Το έχεις ήδη: «${old.title}»`);edit(old)}else{edit(null,code);lookup()}
         return;
       }
@@ -532,7 +555,8 @@ function applyBiblionetData(d){
   if(isbnClean)F.isbn.value=isbnClean;
   else F.isbn.focus();
   if(d.cover&&!img){
-    fetchCoverAsDataUrl(d.cover).then(src=>{if(src&&!img)setImg(src)});
+    const form=formSeq;
+    fetchCoverAsDataUrl(d.cover).then(src=>{if(form===formSeq&&src&&!img)setImg(src)});
   }
   msg.textContent=isbnClean?'Εισήχθη από Biblionet. Έλεγξε τα στοιχεία.':'Δεν βρέθηκε ISBN στο Biblionet — συμπλήρωσέ το.';
 }
