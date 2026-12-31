@@ -68,6 +68,8 @@ let db, books=[], cur=null, raw={}, img='', stream, searchSeq=0, isbnAbort=null,
 const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const splitGenres=s=>String(s||'').split(';').map(x=>x.trim()).filter(Boolean);
+
 
 function syncSeriesFields(hasSeries){
   lblSeries.hidden=!hasSeries;
@@ -176,7 +178,7 @@ async function fetchJsonSafe(url,signal,timeoutMs=7000){
 function matchesFilter(b, f){
   if(!f)return true;
   const target=norm(f.val);
-  if(f.type==='genre')return norm(b.genre)===target;
+  if(f.type==='genre')return splitGenres(b.genre).some(g=>norm(g)===target);
   if(f.type==='author')return norm(b.author)===target||norm(b.al?.author)===target;
   if(f.type==='pub')return norm(b.pub)===target||norm(b.al?.pub)===target;
   return true;
@@ -221,7 +223,7 @@ function edit(b,isbn=''){
   del.hidden=!b;
   aul.innerHTML=[...new Set(books.map(x=>x.author).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
   srl.innerHTML=[...new Set(books.map(x=>x.series).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
-  gnl.innerHTML=[...new Set(books.map(x=>x.genre).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
+  gnl.innerHTML=[...new Set(books.flatMap(x=>splitGenres(x.genre)))].map(v=>`<option value="${esc(v)}">`).join('');
   dlg.showModal();
 }
 add.onclick=()=>edit();
@@ -479,8 +481,12 @@ scan.onclick=async()=>{
 function countClickable(type, fn){
   const m={};
   books.forEach(b=>{
-    const k=(fn(b)||'').trim();
-    if(k){const n=norm(k);m[n]??=[k,0];m[n][1]++}
+    const rawVal=fn(b);
+    const items=Array.isArray(rawVal)?rawVal:[rawVal];
+    items.forEach(v=>{
+      const k=(v||'').trim();
+      if(k){const n=norm(k);m[n]??=[k,0];m[n][1]++}
+    });
   });
   const rows=Object.values(m).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'el'));
   if(!rows.length)return'<ul class="stat-list"><li>Δεν υπάρχουν στοιχεία ακόμη.</li></ul>';
@@ -489,7 +495,7 @@ function countClickable(type, fn){
 stat.onclick=()=>{
   const sec=(t,h)=>`<h3>${t}</h3>${h}`;
   sbody.innerHTML=`<p>Σύνολο βιβλίων: <b>${books.length}</b></p>`+
-    sec('Κατηγορίες',countClickable('genre',b=>b.genre))+
+    sec('Κατηγορίες',countClickable('genre',b=>splitGenres(b.genre)))+
     sec('Συγγραφείς',countClickable('author',b=>b.author))+
     sec('Εκδότες',countClickable('pub',b=>b.pub));
   stats.showModal();
