@@ -35,8 +35,8 @@ video{width:100%}#prev{max-height:140px}
 <label>ISBN<input name="isbn" inputmode="numeric"></label>
 <button type="button" id="findb">Εύρεση από ISBN</button> <span id="msg"></span>
 <label>Τίτλος<input name="title" required></label>
-<label>Συγγραφέας (ελληνικά)<input name="gr" list="grl"></label>
-<label>Συγγραφέας (αγγλικά)<input name="en" list="enl"></label>
+<button type="button" id="findt">Εύρεση με τίτλο</button> <span id="tmsg"></span><div id="res"></div>
+<label>Συγγραφέας<input name="author" list="aul"></label>
 <label>Εκδόσεις<input name="pub"></label>
 <label>Έτος κυκλοφορίας<input name="year" inputmode="numeric"></label>
 <label>Ποια έκδοση είναι<input name="ed"></label>
@@ -46,30 +46,29 @@ video{width:100%}#prev{max-height:140px}
 <label>Φωτογραφία<input type="file" id="photo" accept="image/*"></label>
 <img id="prev" alt="">
 <div class="bar"><button class="main">Αποθήκευση</button><button type="button" onclick="dlg.close()">Άκυρο</button><button type="button" id="del">Διαγραφή</button></div>
-</form><datalist id="grl"></datalist><datalist id="enl"></datalist></dialog>
+</form><datalist id="aul"></datalist></dialog>
 
 <script>
 const $=id=>document.getElementById(id), F=f.elements;
-const keys=['isbn','title','gr','en','pub','year','ed','series','vol','status'];
-let db, books=[], cur=null, img='', stream;
+const keys=['isbn','title','author','pub','year','ed','series','vol','status'];
+let db, books=[], cur=null, raw={}, img='', stream;
 const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const author=b=>[b.gr,b.en].filter(Boolean).join(' / ');
 
 const open=indexedDB.open('library',1);
 open.onupgradeneeded=()=>open.result.createObjectStore('books',{keyPath:'id'});
 open.onsuccess=()=>{db=open.result;load()};
 open.onerror=()=>alert('Ο browser δεν επιτρέπει αποθήκευση. Βγες από την ανώνυμη περιήγηση.');
 const store=()=>db.transaction('books','readwrite').objectStore('books');
-function load(){store().getAll().onsuccess=e=>{books=e.target.result;render()}}
+function load(){store().getAll().onsuccess=e=>{books=e.target.result.map(conv);render()}}
 
 function render(){
   const q=norm(q_.value), s=flt.value;
-  const shown=books.filter(b=>(!s||b.status===s)&&norm([b.title,b.gr,b.en,b.isbn,b.series,b.pub].join(' ')).includes(q))
+  const shown=books.filter(b=>(!s||b.status===s)&&norm([b.title,b.author,b.al?.author,b.al?.pub,b.isbn,b.series,b.pub].join(' ')).includes(q))
     .sort((a,b)=>a.title.localeCompare(b.title,'el'));
   list.innerHTML=shown.map(b=>`<div class="book" data-id="${esc(b.id)}" tabindex="0">${b.img?`<img src="${esc(b.img)}" alt="">`:'<div class="noimg"></div>'}
-  <div><b>${esc(b.title)}</b><br>${esc(author(b))}<br><small>${esc([b.pub,b.year,b.series&&b.series+' '+(b.vol||''),b.status].filter(Boolean).join(', '))}</small></div></div>`).join('')
+  <div><b>${esc(b.title)}</b><br>${esc(b.author)}<br><small>${esc([b.pub,b.year,b.series&&b.series+' '+(b.vol||''),b.status].filter(Boolean).join(', '))}</small></div></div>`).join('')
   ||(books.length?'<p>Δεν βρέθηκε βιβλίο.</p>':'<p>Σκάναρε το πρώτο σου βιβλίο ή πάτησε «Προσθήκη».</p>');
 }
 const q_=$('q');
@@ -78,21 +77,15 @@ list.onclick=e=>{const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id=
 list.onkeydown=e=>{if(e.key==='Enter')e.target.click()};
 
 function edit(b,isbn=''){
-  cur=b||null; f.reset(); msg.textContent='';
+  cur=b||null; f.reset(); msg.textContent=tmsg.textContent=res.innerHTML='';
   keys.forEach(k=>F[k].value=b?.[k]||'');
+  raw={author:b?.author,pub:b?.pub};
   if(isbn)F.isbn.value=isbn;
   img=b?.img||''; prev.src=img; prev.hidden=!img; del.hidden=!b;
-  for(const [el,k] of [[grl,'gr'],[enl,'en']]) el.innerHTML=[...new Set(books.map(x=>x[k]).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
+  aul.innerHTML=[...new Set(books.map(x=>x.author).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
   dlg.showModal();
 }
 add.onclick=()=>edit();
-
-// Συμπληρώνει το δεύτερο όνομα του συγγραφέα από παλιότερες καταχωρίσεις
-function pair(a,b){
-  const hit=F[a].value&&books.find(x=>norm(x[a])===norm(F[a].value)&&x[b]);
-  if(hit&&!F[b].value)F[b].value=hit[b];
-}
-F.gr.onchange=()=>pair('gr','en'); F.en.onchange=()=>pair('en','gr');
 
 // Χωρίζει τιμές τύπου «latin / ελληνικά»
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
@@ -107,11 +100,26 @@ const GL={α:'a',β:'v',γ:'g',δ:'d',ε:'e',ζ:'z',η:'i',θ:'th',ι:'i',κ:'k'
 const sound=s=>norm(s).replace(/[α-ω]/g,c=>GL[c]||c).replace(/[^a-z]/g,'')
   .replace(/ch|kh/g,'x').replace(/ks/g,'x').replace(/ph/g,'f').replace(/w/g,'o').replace(/ou|oy/g,'u').replace(/[yh](?![aeiou])/g,'i').replace(/ei|oi|yi/g,'i')
   .replace(/ai/g,'e').replace(/mp/g,'b').replace(/nt/g,'d').replace(/b/g,'v').replace(/(.)\1/g,'$1');
+// Παλιές καταχωρίσεις με δύο πεδία: ξένος συγγραφέας στα αγγλικά, Έλληνας στα ελληνικά
+function conv(b){
+  if(b.author!==undefined)return b;
+  const {gr='',en='',...r}=b, a=both(gr), g=a?a.g:gr, l=a?a.l:en;
+  const foreign=l&&(!g||sound(g)!==sound(l));
+  return {...r,author:capAll(foreign?l:g||l),al:foreign&&g?{author:capAll(g)}:{}};
+}
+// Ό,τι διόρθωσες σε άλλη γλώσσα μία φορά, εφαρμόζεται ξανά
+function known(k){
+  const v=norm(F[k].value), hit=v&&books.find(x=>x.al?.[k]&&norm(x.al[k])===v);
+  if(hit)F[k].value=hit[k];
+}
 function tidy(){
   const t=both(F.title.value); if(t)F.title.value=cap(t.g);
-  for(const k of ['gr','en']){const a=both(F[k].value); if(a){F.gr.value=capAll(a.g);F.en.value=capAll(a.l)}}
-  if(F.gr.value&&F.en.value&&sound(F.gr.value)===sound(F.en.value))F.en.value='';
+  const a=both(F.author.value);
+  if(a){const same=sound(a.g)===sound(a.l); raw.author=capAll(same?a.l:a.g); F.author.value=capAll(same?a.g:a.l)}
+  const p=both(F.pub.value); if(p){raw.pub=p.l;F.pub.value=p.g}
+  known('author'); known('pub');
 }
+F.author.onchange=()=>known('author'); F.pub.onchange=()=>known('pub');
 
 async function lookup(){
   const n=clean(F.isbn.value); if(!n)return;
@@ -127,14 +135,40 @@ async function lookup(){
     const v=j['ISBN:'+n];
     if(v)r={title:v.title,a:v.authors?.[0]?.name,pub:v.publishers?.[0]?.name,year:v.publish_date?.match(/\d{4}/)?.[0],cover:v.cover?.medium};
   }catch{}
-  if(!r){msg.textContent='Δεν βρέθηκε ή δεν υπάρχει σύνδεση. Συμπλήρωσε με το χέρι.';return}
+  if(!r){msg.textContent='Δεν βρέθηκε ή δεν υπάρχει σύνδεση. Γράψε τον τίτλο και πάτα «Εύρεση με τίτλο», ή συμπλήρωσε με το χέρι.';return}
   for(const k of ['title','pub','year']) if(r[k]&&!F[k].value)F[k].value=r[k];
-  if(r.a){const k=/[α-ω]/i.test(norm(r.a))?'gr':'en'; if(!F[k].value){F[k].value=r.a;F[k].onchange()}}
+  if(r.a&&!F.author.value)F.author.value=r.a;
+  for(const k of ['author','pub']) if(!raw[k])raw[k]=F[k].value;
   if(r.cover&&!img){img=r.cover;prev.src=img;prev.hidden=false}
   tidy();
   msg.textContent='Βρέθηκε. Έλεγξε τα στοιχεία.';
 }
 findb.onclick=lookup;
+
+let found=[];
+findt.onclick=async()=>{
+  const t=F.title.value.trim(); res.innerHTML='';
+  if(!t){tmsg.textContent='Γράψε πρώτα τον τίτλο.';return}
+  tmsg.textContent='Ψάχνω…'; found=[];
+  try{
+    const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=6&q=intitle:'+encodeURIComponent(t))).json();
+    found=(j.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
+  }catch{}
+  if(!found.length)try{
+    const j=await (await fetch('https://openlibrary.org/search.json?limit=6&fields=title,author_name,publisher,first_publish_year,cover_i&title='+encodeURIComponent(t))).json();
+    // Η έρευνα εδώ δίνει στοιχεία έργου, όχι συγκεκριμένης έκδοσης: χωρίς εκδότη και έτος
+    found=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
+  }catch{}
+  tmsg.textContent=found.length?'Διάλεξε το σωστό:':'Δεν βρέθηκε ή δεν υπάρχει σύνδεση.';
+  res.innerHTML=found.map((r,i)=>`<button type="button" data-i="${i}" style="display:block;width:100%;text-align:left;margin:4px 0">${esc([r.title,r.author,r.pub,r.year].filter(Boolean).join(', '))}</button>`).join('');
+};
+res.onclick=e=>{
+  const r=found[e.target.closest('button')?.dataset.i]; if(!r)return;
+  F.title.value=r.title;
+  for(const k of ['author','pub','year']) if(r[k]&&!F[k].value){F[k].value=r[k];raw[k]=r[k]}
+  if(r.cover&&!img){img=r.cover;prev.src=img;prev.hidden=false}
+  tidy(); res.innerHTML=''; tmsg.textContent='Έλεγξε εκδότη και έτος.';
+};
 
 photo.onchange=async()=>{
   if(!photo.files[0])return;
@@ -147,9 +181,10 @@ photo.onchange=async()=>{
 f.onsubmit=e=>{
   e.preventDefault();
   tidy();
-  const b={id:cur?.id||Date.now()+'-'+Math.random().toString(36).slice(2),added:cur?.added||new Date().toISOString(),img};
+  const b={id:cur?.id||Date.now()+'-'+Math.random().toString(36).slice(2),added:cur?.added||new Date().toISOString(),img,al:{...cur?.al}};
   keys.forEach(k=>b[k]=F[k].value.trim()); b.isbn=clean(b.isbn);
-  const dup=books.find(x=>x.id!==b.id&&((b.isbn&&x.isbn===b.isbn)||(norm(x.title)===norm(b.title)&&x.vol===b.vol&&norm(author(x))===norm(author(b)))));
+  for(const k of ['author','pub']) if(raw[k]&&b[k]&&isGr(raw[k])!==isGr(b[k]))b.al[k]=raw[k];
+  const dup=books.find(x=>x.id!==b.id&&((b.isbn&&x.isbn===b.isbn)||(norm(x.title)===norm(b.title)&&x.vol===b.vol&&norm(x.author)===norm(b.author))));
   if(dup&&!confirm(`Το έχεις ήδη: «${dup.title}». Να αποθηκευτεί και δεύτερη φορά;`))return;
   store().put(b).onsuccess=()=>{dlg.close();load()};
 };
@@ -183,9 +218,8 @@ function count(fn){
 stat.onclick=()=>{
   const ser={};books.forEach(b=>{if(b.series&&+b.vol)(ser[norm(b.series)]??=[b.series,new Set])[1].add(+b.vol)});
   const miss=Object.values(ser).map(([name,v])=>{const m=[];for(let i=1;i<Math.max(...v);i++)if(!v.has(i))m.push(i);return m.length?`<li>${esc(name)}: ${m.join(', ')}</li>`:''}).join('');
-  const who=b=>{const same=b.en?b:books.find(x=>x.en&&b.gr&&norm(x.gr)===norm(b.gr));return same?.en||b.gr};
   const sec=(t,h)=>`<h3>${t}</h3><ul>${h}</ul>`;
-  sbody.innerHTML=`<p>Σύνολο βιβλίων: <b>${books.length}</b></p>`+sec('Κατάσταση',count(b=>b.status))+sec('Συγγραφείς',count(who))+sec('Εκδόσεις',count(b=>b.pub))+sec('Προσθήκες ανά μήνα',count(b=>b.added?.slice(0,7)))+sec('Τόμοι που λείπουν',miss||'<li>Κανένας ανάμεσα σε όσους έχεις.</li>');
+  sbody.innerHTML=`<p>Σύνολο βιβλίων: <b>${books.length}</b></p>`+sec('Κατάσταση',count(b=>b.status))+sec('Συγγραφείς',count(b=>b.author))+sec('Εκδόσεις',count(b=>b.pub))+sec('Προσθήκες ανά μήνα',count(b=>b.added?.slice(0,7)))+sec('Τόμοι που λείπουν',miss||'<li>Κανένας ανάμεσα σε όσους έχεις.</li>');
   stats.showModal();
 };
 
@@ -199,7 +233,7 @@ imp.onchange=async()=>{
     const data=JSON.parse(await imp.files[0].text());
     if(!Array.isArray(data)||!data.every(b=>b.id&&typeof b.title==='string'))throw 0;
     if(confirm(`Να εισαχθούν ${data.length} βιβλία; Όσα υπάρχουν ήδη θα ενημερωθούν.`)){
-      const t=db.transaction('books','readwrite');data.forEach(b=>t.objectStore('books').put(b));t.oncomplete=load;
+      const t=db.transaction('books','readwrite');data.forEach(b=>t.objectStore('books').put(conv(b)));t.oncomplete=load;
     }
   }catch{alert('Αυτό το αρχείο δεν είναι αντίγραφο της βιβλιοθήκης.')}
   imp.value='';
