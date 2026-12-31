@@ -71,7 +71,6 @@ const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const splitGenres=s=>String(s||'').split(';').map(x=>x.trim()).filter(Boolean);
 
-
 function syncSeriesFields(hasSeries,hasVol){
   lblSeries.hidden=!hasSeries;
   lblVol.hidden=!hasVol;
@@ -80,6 +79,8 @@ function syncSeriesFields(hasSeries,hasVol){
 }
 toggleSeries.onclick=()=>{syncSeriesFields(true,!lblVol.hidden);F.series.focus()};
 toggleVol.onclick=()=>{syncSeriesFields(!lblSeries.hidden,true);F.vol.focus()};
+F.series.onblur=()=>{if(!F.series.value.trim())syncSeriesFields(false,!lblVol.hidden)};
+F.vol.onblur=()=>{if(!F.vol.value.trim())syncSeriesFields(!lblSeries.hidden,false)};
 
 function isValidIsbn10(s){
   if(!/^\d{9}[\dX]$/.test(s))return false;
@@ -449,7 +450,6 @@ f.onsubmit=e=>{
   const b={id:cur?.id||Date.now()+'-'+Math.random().toString(36).slice(2),added:cur?.added||new Date().toISOString(),img,al:{...cur?.al}};
   keys.forEach(k=>b[k]=F[k].value.trim());
   if(!Number(b.vol)||Number(b.vol)<1)b.vol='';
-  
   const normIsbn=normalizeIsbnVariants(F.isbn.value);
   b.isbn=normIsbn.canonical||clean(F.isbn.value);
   for(const k of ['author','pub']) if(raw[k]&&b[k]&&isGr(raw[k])!==isGr(b[k]))b.al[k]=raw[k];
