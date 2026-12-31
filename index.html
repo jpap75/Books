@@ -47,11 +47,12 @@ video{width:100%}#prev{max-height:140px}
 <label>Τίτλος<input name="title" required></label>
 <button type="button" id="findt">Εύρεση με τίτλο</button> <span id="tmsg"></span><div id="res"></div>
 <label>Συγγραφέας<input name="author" list="aul"></label>
+<button type="button" id="swapa" aria-label="Εναλλαγή ονόματος και επωνύμου">⇄</button>
 <button type="button" id="finda">Εύρεση με συγγραφέα</button> <span id="amsg"></span><div id="ares"></div>
 <label>Εκδόσεις<input name="pub"></label>
 <label>Έτος κυκλοφορίας<input name="year" inputmode="numeric"></label>
 <label>Ποια έκδοση είναι<input name="ed"></label>
-<button type="button" id="toggleSeries">+ Σειρά / Τόμος</button>
+<div class="bar"><button type="button" id="toggleSeries">+ Σειρά</button><button type="button" id="toggleVol">+ Τόμος</button></div>
 <label id="lblSeries" hidden>Σειρά<input name="series" list="srl"></label>
 <label id="lblVol" hidden>Τόμος<input name="vol" type="number" min="1"></label>
 <label>Κατηγορία / Θέμα<input name="genre" list="gnl" placeholder="π.χ. [889.3] Νεοελληνική Πεζογραφία - Μυθιστόρημα"></label>
@@ -71,15 +72,14 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const splitGenres=s=>String(s||'').split(';').map(x=>x.trim()).filter(Boolean);
 
 
-function syncSeriesFields(hasSeries){
+function syncSeriesFields(hasSeries,hasVol){
   lblSeries.hidden=!hasSeries;
-  lblVol.hidden=!hasSeries;
+  lblVol.hidden=!hasVol;
   toggleSeries.hidden=hasSeries;
+  toggleVol.hidden=hasVol;
 }
-toggleSeries.onclick=()=>{
-  syncSeriesFields(true);
-  F.series.focus();
-};
+toggleSeries.onclick=()=>{syncSeriesFields(true,!lblVol.hidden);F.series.focus()};
+toggleVol.onclick=()=>{syncSeriesFields(!lblSeries.hidden,true);F.vol.focus()};
 
 function isValidIsbn10(s){
   if(!/^\d{9}[\dX]$/.test(s))return false;
@@ -215,7 +215,7 @@ function edit(b,isbn=''){
   keys.forEach(k=>F[k].value=b?.[k]??'');
   const seriesVal=(b?.series||'').trim();
   const volVal=(b?.vol??'').toString().trim();
-  syncSeriesFields(Boolean(seriesVal||(volVal&&volVal!=='0')));
+  syncSeriesFields(Boolean(seriesVal),Boolean(volVal&&volVal!=='0'));
   raw={author:b?.author,pub:b?.pub};
   if(isbn){F.isbn.value=isbn;renderGrLinks(clean(isbn))}
   else if(b?.isbn)renderGrLinks(clean(b.isbn));
@@ -364,7 +364,7 @@ async function lookup(){
     return;
   }
   for(const k of ['title','pub','year']) if(r[k]&&!F[k].value)F[k].value=r[k];
-  if(r.a&&!F.author.value)F.author.value=r.a;
+  if(r.a&&!F.author.value)F.author.value=authorLastFirstNoComma(r.a);
   for(const k of ['author','pub']) if(!raw[k]&&F[k].value)raw[k]=F[k].value;
   const coverUrl=r.cover||fallbackCover;
   if(coverUrl&&!img){setImg(await fetchCoverAsDataUrl(coverUrl))}
@@ -372,6 +372,7 @@ async function lookup(){
   msg.textContent=exactList.length?'Βρέθηκε (ταύτιση ISBN). Έλεγξε τα στοιχεία.':'Βρέθηκε πιθανή αντιστοίχιση. Έλεγξε τα στοιχεία.';
 }
 findb.onclick=lookup;
+swapa.onclick=()=>{F.author.value=authorLastFirstNoComma(F.author.value)};
 
 let found=[];
 findt.onclick=async()=>{
@@ -416,6 +417,7 @@ finda.onclick=async()=>{
 };
 
 async function applyResult(r,outEl,msgEl){
+  if(r?.author)r={...r,author:authorLastFirstNoComma(r.author)};
   if(!r)return;
   if(r.title&&!F.title.value)F.title.value=r.title;
   else if(r.title&&msgEl===tmsg)F.title.value=r.title;
@@ -447,7 +449,7 @@ f.onsubmit=e=>{
   const b={id:cur?.id||Date.now()+'-'+Math.random().toString(36).slice(2),added:cur?.added||new Date().toISOString(),img,al:{...cur?.al}};
   keys.forEach(k=>b[k]=F[k].value.trim());
   if(!Number(b.vol)||Number(b.vol)<1)b.vol='';
-  b.author=authorLastFirstNoComma(b.author);
+  
   const normIsbn=normalizeIsbnVariants(F.isbn.value);
   b.isbn=normIsbn.canonical||clean(F.isbn.value);
   for(const k of ['author','pub']) if(raw[k]&&b[k]&&isGr(raw[k])!==isGr(b[k]))b.al[k]=raw[k];
@@ -537,8 +539,8 @@ function applyBiblionetData(d){
   if(d.author){F.author.value=d.author;raw.author=d.author}
   if(d.pub){F.pub.value=d.pub;raw.pub=d.pub}
   if(d.year)F.year.value=String(d.year).match(/\d{4}/)?.[0]||'';
-  if(d.series){F.series.value=d.series;syncSeriesFields(true)}
-  if(d.vol){F.vol.value=String(d.vol).replace(/\D/g,'');syncSeriesFields(true)}
+  if(d.series){F.series.value=d.series;syncSeriesFields(true,!lblVol.hidden)}
+  if(d.vol){F.vol.value=String(d.vol).replace(/\D/g,'');syncSeriesFields(!lblSeries.hidden,true)}
   if(d.genre&&!F.genre.value)F.genre.value=d.genre;
   tidy();
   if(isbnClean){F.isbn.value=isbnClean;renderGrLinks(isbnClean)}
