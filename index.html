@@ -16,6 +16,7 @@ button,.file{cursor:pointer}.main{background:var(--ac);color:var(--bg)}
 label{display:block;margin:8px 0}label input,label select{display:block;width:100%}
 dialog{width:min(94vw,500px);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px}
 video{width:100%}#prev{max-height:140px}
+.prev-wrap{display:flex;align-items:flex-end;gap:8px;margin:8px 0}
 </style></head><body>
 <h1>Η βιβλιοθήκη μου</h1>
 <div class="bar">
@@ -44,14 +45,14 @@ video{width:100%}#prev{max-height:140px}
 <label>Τόμος<input name="vol" type="number" min="1"></label>
 <label>Κατάσταση<select name="status"><option value="">—</option><option>Διαβασμένο</option><option>Θέλω να το διαβάσω</option></select></label>
 <label>Φωτογραφία<input type="file" id="photo" accept="image/*"></label>
-<img id="prev" alt="">
+<div class="prev-wrap"><img id="prev" alt="" hidden><button type="button" id="clrimg" hidden>Καθαρισμός εξωφύλλου</button></div>
 <div class="bar"><button class="main">Αποθήκευση</button><button type="button" onclick="dlg.close()">Άκυρο</button><button type="button" id="del">Διαγραφή</button></div>
 </form><datalist id="aul"></datalist></dialog>
 
 <script>
 const $=id=>document.getElementById(id), F=f.elements;
 const keys=['isbn','title','author','pub','year','ed','series','vol','status'];
-let db, books=[], cur=null, raw={}, img='', stream;
+let db, books=[], cur=null, raw={}, img='', stream, searchSeq=0;
 const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -63,10 +64,36 @@ open.onerror=()=>alert('Ο browser δεν επιτρέπει αποθήκευσ�
 const store=()=>db.transaction('books','readwrite').objectStore('books');
 function load(){store().getAll().onsuccess=e=>{books=e.target.result.map(conv);render()}}
 
+function setImg(src){
+  img=src||'';
+  prev.src=img;
+  prev.hidden=!img;
+  clrimg.hidden=!img;
+}
+clrimg.onclick=()=>{setImg('');photo.value=''};
+
+async function fetchCoverAsDataUrl(url){
+  if(!url)return '';
+  try{
+    const resp=await fetch(url);
+    if(!resp.ok)throw new Error();
+    const blob=await resp.blob();
+    const bm=await createImageBitmap(blob);
+    const s=Math.min(1,400/bm.width);
+    const c=document.createElement('canvas');
+    c.width=Math.max(1,Math.round(bm.width*s));
+    c.height=Math.max(1,Math.round(bm.height*s));
+    c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+    return c.toDataURL('image/jpeg',.75);
+  }catch{
+    return url;
+  }
+}
+
 function render(){
   const q=norm(q_.value), s=flt.value;
   const shown=books.filter(b=>(!s||b.status===s)&&norm([b.title,b.author,b.al?.author,b.al?.pub,b.isbn,b.series,b.pub].join(' ')).includes(q))
-    .sort((a,b)=>a.title.localeCompare(b.title,'el'));
+    .sort((a,b)=>(a.title||'').localeCompare(b.title||'','el'));
   list.innerHTML=shown.map(b=>`<div class="book" data-id="${esc(b.id)}" tabindex="0">${b.img?`<img src="${esc(b.img)}" alt="">`:'<div class="noimg"></div>'}
   <div><b>${esc(b.title)}</b><br>${esc(b.author)}<br><small>${esc([b.pub,b.year,b.series&&b.series+' '+(b.vol||''),b.status].filter(Boolean).join(', '))}</small></div></div>`).join('')
   ||(books.length?'<p>Δεν βρέθηκε βιβλίο.</p>':'<p>Σκάναρε το πρώτο σου βιβλίο ή πάτησε «Προσθήκη».</p>');
@@ -74,14 +101,15 @@ function render(){
 const q_=$('q');
 q_.oninput=flt.onchange=render;
 list.onclick=e=>{const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id===d.dataset.id))};
-list.onkeydown=e=>{if(e.key==='Enter')e.target.click()};
+list.onkeydown=e=>{if(e.key==='Enter'){const d=e.target.closest('.book');if(d)edit(books.find(b=>b.id===d.dataset.id))}};
 
 function edit(b,isbn=''){
   cur=b||null; f.reset(); msg.textContent=tmsg.textContent=res.innerHTML='';
-  keys.forEach(k=>F[k].value=b?.[k]||'');
+  keys.forEach(k=>F[k].value=b?.[k]??'');
   raw={author:b?.author,pub:b?.pub};
   if(isbn)F.isbn.value=isbn;
-  img=b?.img||''; prev.src=img; prev.hidden=!img; del.hidden=!b;
+  setImg(b?.img||'');
+  del.hidden=!b;
   aul.innerHTML=[...new Set(books.map(x=>x.author).filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('');
   dlg.showModal();
 }
@@ -139,7 +167,7 @@ async function lookup(){
   for(const k of ['title','pub','year']) if(r[k]&&!F[k].value)F[k].value=r[k];
   if(r.a&&!F.author.value)F.author.value=r.a;
   for(const k of ['author','pub']) if(!raw[k])raw[k]=F[k].value;
-  if(r.cover&&!img){img=r.cover;prev.src=img;prev.hidden=false}
+  if(r.cover&&!img){setImg(await fetchCoverAsDataUrl(r.cover))}
   tidy();
   msg.textContent='Βρέθηκε. Έλεγξε τα στοιχεία.';
 }
@@ -149,33 +177,44 @@ let found=[];
 findt.onclick=async()=>{
   const t=F.title.value.trim(); res.innerHTML='';
   if(!t){tmsg.textContent='Γράψε πρώτα τον τίτλο.';return}
+  const seq=++searchSeq;
   tmsg.textContent='Ψάχνω…'; found=[];
+  let results=[];
   try{
     const j=await (await fetch('https://www.googleapis.com/books/v1/volumes?maxResults=6&q=intitle:'+encodeURIComponent(t))).json();
-    found=(j.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
+    results=(j.items||[]).map(({volumeInfo:v})=>({title:v.title,author:v.authors?.[0],pub:v.publisher,year:v.publishedDate?.slice(0,4),cover:v.imageLinks?.thumbnail?.replace('http:','https:')}));
   }catch{}
-  if(!found.length)try{
+  if(!results.length)try{
     const j=await (await fetch('https://openlibrary.org/search.json?limit=6&fields=title,author_name,publisher,first_publish_year,cover_i&title='+encodeURIComponent(t))).json();
     // Η έρευνα εδώ δίνει στοιχεία έργου, όχι συγκεκριμένης έκδοσης: χωρίς εκδότη και έτος
-    found=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
+    results=(j.docs||[]).map(v=>({title:v.title,author:v.author_name?.[0],cover:v.cover_i&&`https://covers.openlibrary.org/b/id/${v.cover_i}-M.jpg`}));
   }catch{}
+  if(seq!==searchSeq)return;
+  found=results;
   tmsg.textContent=found.length?'Διάλεξε το σωστό:':'Δεν βρέθηκε ή δεν υπάρχει σύνδεση.';
   res.innerHTML=found.map((r,i)=>`<button type="button" data-i="${i}" style="display:block;width:100%;text-align:left;margin:4px 0">${esc([r.title,r.author,r.pub,r.year].filter(Boolean).join(', '))}</button>`).join('');
 };
-res.onclick=e=>{
+res.onclick=async e=>{
   const r=found[e.target.closest('button')?.dataset.i]; if(!r)return;
   F.title.value=r.title;
   for(const k of ['author','pub','year']) if(r[k]&&!F[k].value){F[k].value=r[k];raw[k]=r[k]}
-  if(r.cover&&!img){img=r.cover;prev.src=img;prev.hidden=false}
+  if(r.cover&&!img){setImg(await fetchCoverAsDataUrl(r.cover))}
   tidy(); res.innerHTML=''; tmsg.textContent='Έλεγξε εκδότη και έτος.';
 };
 
 photo.onchange=async()=>{
   if(!photo.files[0])return;
-  const bm=await createImageBitmap(photo.files[0]), s=Math.min(1,400/bm.width);
-  const c=document.createElement('canvas'); c.width=bm.width*s; c.height=bm.height*s;
-  c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
-  img=c.toDataURL('image/jpeg',.75); prev.src=img; prev.hidden=false;
+  try{
+    const bm=await createImageBitmap(photo.files[0]);
+    if(!bm.width||!bm.height)throw new Error();
+    const s=Math.min(1,400/bm.width);
+    const c=document.createElement('canvas'); c.width=bm.width*s; c.height=bm.height*s;
+    c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+    setImg(c.toDataURL('image/jpeg',.75));
+  }catch{
+    alert('Δεν ήταν δυνατή η φόρτωση της φωτογραφίας. Δοκίμασε άλλο αρχείο εικόνας (JPG/PNG).');
+    photo.value='';
+  }
 };
 
 f.onsubmit=e=>{
@@ -184,21 +223,21 @@ f.onsubmit=e=>{
   const b={id:cur?.id||Date.now()+'-'+Math.random().toString(36).slice(2),added:cur?.added||new Date().toISOString(),img,al:{...cur?.al}};
   keys.forEach(k=>b[k]=F[k].value.trim()); b.isbn=clean(b.isbn);
   for(const k of ['author','pub']) if(raw[k]&&b[k]&&isGr(raw[k])!==isGr(b[k]))b.al[k]=raw[k];
-  const dup=books.find(x=>x.id!==b.id&&((b.isbn&&x.isbn===b.isbn)||(norm(x.title)===norm(b.title)&&x.vol===b.vol&&norm(x.author)===norm(b.author))));
+  const dup=books.find(x=>x.id!==b.id&&((b.isbn&&x.isbn===b.isbn)||(norm(x.title)===norm(b.title)&&String(x.vol??'')===String(b.vol??'')&&norm(x.author)===norm(b.author))));
   if(dup&&!confirm(`Το έχεις ήδη: «${dup.title}». Να αποθηκευτεί και δεύτερη φορά;`))return;
   store().put(b).onsuccess=()=>{dlg.close();load()};
 };
-del.onclick=()=>{if(confirm('Να διαγραφεί το βιβλίο;'))store().delete(cur.id).onsuccess=()=>{dlg.close();load()}};
+del.onclick=()=>{if(cur&&confirm('Να διαγραφεί το βιβλίο;'))store().delete(cur.id).onsuccess=()=>{dlg.close();load()}};
 
 function stopCam(){stream?.getTracks().forEach(t=>t.stop());stream=null;if(cam.open)cam.close()}
-stopb.onclick=stopCam; cam.oncancel=stopCam;
+stopb.onclick=stopCam; cam.oncancel=stopCam; cam.onclose=stopCam;
 scan.onclick=async()=>{
   if(!('BarcodeDetector' in window)){alert('Ο browser δεν υποστηρίζει σκανάρισμα. Γράψε το ISBN.');return edit()}
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
     vid.srcObject=stream; cam.showModal(); await vid.play();
     const det=new BarcodeDetector({formats:['ean_13']});
-    while(stream){
+    while(stream&&cam.open){
       const code=(await det.detect(vid)).map(c=>c.rawValue).find(v=>/^97[89]/.test(v));
       if(code&&stream){
         stopCam();
@@ -226,7 +265,9 @@ stat.onclick=()=>{
 exp.onclick=()=>{
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(books)],{type:'application/json'}));
-  a.download='vivliothiki-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+  a.download='vivliothiki-'+new Date().toISOString().slice(0,10)+'.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 imp.onchange=async()=>{
   try{
