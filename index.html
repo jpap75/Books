@@ -19,6 +19,11 @@ dialog{width:min(94vw,500px);background:var(--bg);color:var(--ink);border:1px so
 video{width:100%}#prev{max-height:140px}
 .prev-wrap{display:flex;align-items:flex-end;gap:8px;margin:8px 0}
 .gr-links{font-size:13px;margin:4px 0}
+
+.stat-link{all:unset;cursor:pointer;display:flex;justify-content:space-between;width:100%;padding:4px 6px;border-radius:4px;box-sizing:border-box}
+.stat-link:hover{background:var(--line)}
+.stat-list{list-style:none;margin:0;padding:0}
+.active-filter{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;margin-bottom:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);font-size:14px}
 </style></head><body>
 <h1>Η βιβλιοθήκη μου</h1>
 <div class="bar">
@@ -30,6 +35,7 @@ video{width:100%}#prev{max-height:140px}
 </div>
 <div class="bar"><input id="q" placeholder="Αναζήτηση: τίτλος, συγγραφέας, ISBN, κατηγορία">
 <select id="flt"><option value="">Όλα</option><option>Διαβασμένο</option><option>Θέλω να το διαβάσω</option></select></div>
+<div id="activeFilterBar"></div>
 <div id="list"></div>
 
 <dialog id="cam"><video id="vid" playsinline muted></video><p>Στόχευσε το barcode.</p><button id="stopb">Κλείσιμο</button></dialog>
@@ -58,7 +64,7 @@ video{width:100%}#prev{max-height:140px}
 <script>
 const $=id=>document.getElementById(id), F=f.elements;
 const keys=['isbn','title','author','pub','year','ed','series','vol','genre','status'];
-let db, books=[], cur=null, raw={}, img='', stream, searchSeq=0, isbnAbort=null, hashHandled='';
+let db, books=[], cur=null, raw={}, img='', stream, searchSeq=0, isbnAbort=null, hashHandled='', activeFilter=null;
 const norm=s=>(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const clean=s=>(s||'').replace(/[^0-9Xx]/g,'').toUpperCase();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -167,9 +173,24 @@ async function fetchJsonSafe(url,signal,timeoutMs=7000){
   }
 }
 
+function matchesFilter(b, f){
+  if(!f)return true;
+  const target=norm(f.val);
+  if(f.type==='genre')return norm(b.genre)===target;
+  if(f.type==='author')return norm(b.author)===target||norm(b.al?.author)===target;
+  if(f.type==='pub')return norm(b.pub)===target||norm(b.al?.pub)===target;
+  return true;
+}
+function renderFilterBar(){
+  if(!activeFilter){activeFilterBar.innerHTML='';return}
+  const labels={genre:'Κατηγορία',author:'Συγγραφέας',pub:'Εκδότης'};
+  activeFilterBar.innerHTML=`<div class="active-filter"><span>Φίλτρο (${esc(labels[activeFilter.type]||activeFilter.type)}): <b>${esc(activeFilter.val)}</b></span><button type="button" id="clearFilter">Καθαρισμός</button></div>`;
+  $('clearFilter').onclick=()=>{activeFilter=null;render()};
+}
 function render(){
+  renderFilterBar();
   const q=norm(q_.value), s=flt.value;
-  const shown=books.filter(b=>(!s||b.status===s)&&norm([b.title,b.author,b.al?.author,b.al?.pub,b.isbn,b.series,b.pub,b.genre].join(' ')).includes(q))
+  const shown=books.filter(b=>(!s||b.status===s)&&matchesFilter(b,activeFilter)&&norm([b.title,b.author,b.al?.author,b.al?.pub,b.isbn,b.series,b.pub,b.genre].join(' ')).includes(q))
     .sort((a,b)=>(a.title||'').localeCompare(b.title||'','el'));
   list.innerHTML=shown.map(b=>{
     const ser=b.series?.trim();
@@ -455,16 +476,33 @@ scan.onclick=async()=>{
   }catch{stopCam();alert('Δεν άνοιξε η κάμερα. Έλεγξε την άδεια ή γράψε το ISBN.')}
 };
 
-function count(fn){
-  const m={};books.forEach(b=>{const k=fn(b);if(k){const n=norm(k);m[n]??=[k,0];m[n][1]++}});
-  return Object.values(m).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<li>${esc(k)}: ${n}</li>`).join('')||'<li>Δεν υπάρχουν στοιχεία ακόμη.</li>';
+function countClickable(type, fn){
+  const m={};
+  books.forEach(b=>{
+    const k=(fn(b)||'').trim();
+    if(k){const n=norm(k);m[n]??=[k,0];m[n][1]++}
+  });
+  const rows=Object.values(m).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'el'));
+  if(!rows.length)return'<ul class="stat-list"><li>Δεν υπάρχουν στοιχεία ακόμη.</li></ul>';
+  return'<ul class="stat-list">'+rows.map(([k,n])=>`<li><button type="button" class="stat-link" data-type="${type}" data-val="${esc(k)}"><span>${esc(k)}</span><b>${n}</b></button></li>`).join('')+'</ul>';
 }
 stat.onclick=()=>{
-  const ser={};books.forEach(b=>{if(b.series&&+b.vol)(ser[norm(b.series)]??=[b.series,new Set])[1].add(+b.vol)});
-  const miss=Object.values(ser).map(([name,v])=>{const m=[];for(let i=1;i<Math.max(...v);i++)if(!v.has(i))m.push(i);return m.length?`<li>${esc(name)}: ${m.join(', ')}</li>`:''}).join('');
-  const sec=(t,h)=>`<h3>${t}</h3><ul>${h}</ul>`;
-  sbody.innerHTML=`<p>Σύνολο βιβλίων: <b>${books.length}</b></p>`+sec('Κατάσταση',count(b=>b.status))+sec('Κατηγορίες',count(b=>b.genre))+sec('Συγγραφείς',count(b=>b.author))+sec('Εκδόσεις',count(b=>b.pub))+sec('Προσθήκες ανά μήνα',count(b=>b.added?.slice(0,7)))+sec('Τόμοι που λείπουν',miss||'<li>Κανένας ανάμεσα σε όσους έχεις.</li>');
+  const sec=(t,h)=>`<h3>${t}</h3>${h}`;
+  sbody.innerHTML=`<p>Σύνολο βιβλίων: <b>${books.length}</b></p>`+
+    sec('Κατηγορίες',countClickable('genre',b=>b.genre))+
+    sec('Συγγραφείς',countClickable('author',b=>b.author))+
+    sec('Εκδότες',countClickable('pub',b=>b.pub));
   stats.showModal();
+};
+sbody.onclick=e=>{
+  const btn=e.target.closest('.stat-link');
+  if(!btn)return;
+  activeFilter={type:btn.dataset.type,val:btn.dataset.val||''};
+  q_.value='';
+  flt.value='';
+  stats.close();
+  render();
+  window.scrollTo({top:0,behavior:'smooth'});
 };
 
 exp.onclick=()=>{
