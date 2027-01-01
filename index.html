@@ -40,6 +40,10 @@ video{width:100%}#prev{max-height:140px}
 
 <dialog id="cam"><video id="vid" playsinline muted></video><p>Στόχευσε το barcode.</p><button id="stopb">Κλείσιμο</button></dialog>
 <dialog id="stats"><div id="sbody"></div><button onclick="stats.close()">Κλείσιμο</button></dialog>
+<dialog id="rst"><p id="rinfo" style="white-space:pre-line"></p>
+<button type="button" id="rmerge">Συγχώνευση</button>
+<button type="button" id="rreplace">Αντικατάσταση όλων</button>
+<button type="button" id="rcancel">Άκυρο</button></dialog>
 <dialog id="dlg"><form id="f">
 <label>ISBN<input name="isbn" inputmode="numeric"></label>
 <button type="button" id="findb">Εύρεση από ISBN</button> <span id="msg"></span>
@@ -623,16 +627,46 @@ impcsv.onchange=async()=>{
   }catch{alert('Το αρχείο δεν διαβάζεται. Χρειάζεται CSV με στήλη «Τίτλος».')}
   impcsv.value='';
 };
+let restoreData=null;
+function doRestore(replace){
+  const data=restoreData;
+  restoreData=null; rst.close();
+  if(!data)return;
+  const fail=()=>alert('Η επαναφορά απέτυχε. Δεν άλλαξε τίποτα.');
+  let t;
+  try{
+    const list=data.map(conv);
+    t=db.transaction('books','readwrite');
+    const store=t.objectStore('books');
+    if(replace)store.clear();
+    list.forEach(b=>store.put(b));
+    t.oncomplete=load;
+    t.onabort=fail;
+  }catch{
+    if(t)t.abort(); // αλλιώς θα ολοκληρωνόταν μόνο το σβήσιμο
+    else fail();
+  }
+}
 imp.onchange=async()=>{
+  if(!imp.files[0])return;
   try{
     const data=JSON.parse(await imp.files[0].text());
-    if(!Array.isArray(data)||!data.every(b=>b.id&&typeof b.title==='string'))throw 0;
-    if(confirm(`Να εισαχθούν ${data.length} βιβλία; Όσα υπάρχουν ήδη θα ενημερωθούν.`)){
-      const t=db.transaction('books','readwrite');data.forEach(b=>t.objectStore('books').put(conv(b)));t.oncomplete=load;
-    }
+    if(!Array.isArray(data)||!data.every(b=>b&&b.id&&typeof b.title==='string'))throw 0;
+    const inFile=new Set(data.map(b=>b.id)), here=new Set(books.map(b=>b.id));
+    const added=[...inFile].filter(id=>!here.has(id)).length;
+    const missing=books.filter(b=>!inFile.has(b.id)).length;
+    restoreData=data;
+    rinfo.textContent=`Το αντίγραφο έχει ${data.length} βιβλία (${added} νέα για αυτή τη συσκευή).\nΕδώ υπάρχουν ${books.length}.\n\nΣυγχώνευση: προσθέτει και ενημερώνει, δεν σβήνει.\nΑντικατάσταση όλων: θα σβηστούν ${missing} βιβλία που λείπουν από το αντίγραφο.`;
+    rreplace.disabled=!data.length;
+    rst.showModal();
   }catch{alert('Αυτό το αρχείο δεν είναι αντίγραφο της βιβλιοθήκης.')}
   imp.value='';
 };
+rmerge.onclick=()=>doRestore(false);
+rreplace.onclick=()=>{
+  if(confirm('Η συλλογή σε αυτή τη συσκευή θα γίνει ακριβώς όπως το αντίγραφο. Να συνεχίσω;'))doRestore(true);
+};
+rcancel.onclick=()=>{restoreData=null;rst.close()};
 
 function applyBiblionetData(d){
   if(!d||(!d.title&&!d.isbn))return;
